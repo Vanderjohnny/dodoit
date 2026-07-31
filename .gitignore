@@ -1,0 +1,15 @@
+# Build
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+
+# Instalador gerado (publicar como asset de Release, não no repositório)
+DODOIT-Setup.exe
+
+# Configuração local de ferramentas
+.claude/
+
+# Dados do usuário
+dodoit_v3_final.json

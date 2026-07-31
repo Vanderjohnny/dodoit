@@ -4,34 +4,63 @@
 
 ## 🚀 Why do you need this? (Be honest)
 
-Let’s face it: traditional sticky notes are where productivity goes to die. You write "Pay Rent" on a yellow square, stick it to your desktop, and your brain immediately treats it as wallpaper. Two weeks later, you're homeless, but hey—the wallpaper looked nice.
+Let's face it: traditional sticky notes are where productivity goes to die. You write "Pay Rent" on a yellow square, stick it to your desktop, and your brain immediately treats it as wallpaper. Two weeks later, you're homeless, but hey—the wallpaper looked nice.
 
-**Dodoit** solves this by weaponizing your own eyes against you. If a task is moving, you can't ignore it. It’s annoying. It’s relentless. It’s the only way you’ll actually do it.
+**Dodoit** solves this by weaponizing your own eyes against you. If a task is moving, you can't ignore it. It's annoying. It's relentless. It's the only way you'll actually do it.
 
 ## 🛠️ Features for the Dysfunctional
 
 - **Aggressive Movement:** Notes bounce around your screen like a toddler on espresso. If you don't do the task, at least you can play the "will it hit the corner perfectly?" game.
-- **The Aging System (Public Shame):** The longer you ignore a task, the slower it gets. A fresh note is fast and optimistic. A 5-hour-old note moves with the crushing weight of your own procrastination. It’s not "lag"—it’s a physical representation of your guilt.
-- **Color Coding:** Use colors to categorize your failures. Red for "Urgent," Blue for "I'll do it later (Lie)," and Yellow for "I forgot why I wrote this."
+- **The Rage System:** Ignore the 💧 Water or 🧘 Stretch reminder and it gets **faster**. Up to 4× speed. It's not a bug—it's your hydration screaming at you. Both intervals are configurable, in case you're not *that* thirsty.
+- **‼ Urgent Mode:** Flip one switch and the ball pulses with a red ring like it's about to detonate. Because some deadlines *are* bombs.
+- **Particle Explosions:** Finish (✓) or dismiss (✕) a note and it bursts into a satisfying shower of tiny balls. Procrastination has never felt this rewarding.
+- **Snooze Button (💤):** The ball vanishes for 5 minutes and comes back. Just like your motivation.
+- **Categories & Filters:** Tag your failures—"work", "home", "client that never pays"—and filter the list to feel organized while doing nothing.
+- **Recurring Reminders:** Set any note to come back **every X minutes**, daily, or weekly. Some guilt deserves to be rescheduled automatically. Forever.
+- **Tooltips Everywhere:** Hover any button and it explains itself. No manual required (there's a tutorial anyway).
+- **Tray Quick-Pause:** Right-click the tray icon to freeze every ball without even opening the panel. Perfect for screen-sharing.
+- **✅ Stats & History:** Today / 7 days / total counters of completed tasks. Finally, a graph of you being functional.
+- **Native Notifications & Sounds:** Windows toasts signed **DODOIT** (not "python launcher", we have standards) + a gentle *ding* when you complete something.
 - **Hover to Pause:** Because we aren't monsters. If you actually decide to work, just hover your mouse over the ball and it will stop moving—much like your career progress.
-- **Auto-Persistence:** Even if you restart your PC to "update Windows" (we know you just wanted to close your 50 Chrome tabs), your tasks will be right there waiting for you. There is no escape.
+- **⏸ Pause All:** Freeze every ball at once. For meetings, screen-sharing, or pretending your desktop is normal.
+- **Auto-Persistence:** Even if you restart your PC to "update Windows" (we know you just wanted to close your 50 Chrome tabs), your tasks will be right there waiting for you. There is no escape. It even **starts with Windows** now.
+- **Speaks Your Language:** Auto-detects your Windows locale—Português or English. The guilt is bilingual.
+- **❓ Built-in Tutorial:** For when the circles are bouncing and you have questions.
 
 ## 📸 Sightings of Productivity
 
 ![Dodoit Demo](assets/dodoit.gif)
-*(Insert a GIF of colorful circles distracting you from actual work here)*
 
 ## 📦 Installation (For the Tech-Challenged)
 
-1. Download `dodoit.exe` from the [Releases](https://github.com/Vanderjohnny/dodoit/releases) tab.
-2. If Windows screams about a "Virus" or "Unknown Publisher," just click **"More info"** and **"Run anyway"**. It’s not a virus; it’s just the Windows SmartScreen being a helicopter parent.
-3. Throw a shortcut in `shell:startup` so your chores greet you before your coffee does.
+1. Download **`DODOIT-Setup.exe`** from the [Releases](https://github.com/Vanderjohnny/dodoit/releases) tab.
+2. Run it. No admin rights needed, no drama. You get a Start Menu shortcut, auto-start with Windows, and a proper uninstaller (that you will never use, because you'll love it).
+3. If Windows screams about a "Virus" or "Unknown Publisher," just click **"More info"** and **"Run anyway"**. It's not a virus; it's just Windows SmartScreen being a helicopter parent.
+
+## 🧪 Run from Source (For the Tech-Blessed)
+
+```bash
+pip install -r requirements.txt
+pythonw dodoit.py
+```
+
+Python 3.10+ · `customtkinter` · `pystray` · `Pillow`. Use `pythonw` unless you enjoy a console window judging you.
+
+### Build it yourself
+
+```bash
+# Executable (PyInstaller)
+python -m PyInstaller --noconfirm --onefile --windowed --name DODOIT --icon icone.ico --add-data "icone.ico;." --collect-all customtkinter dodoit.py
+
+# Installer (Inno Setup 6)
+ISCC.exe instalador.iss
+```
 
 ## 👤 The Mastermind
 
-Created by **Alexandre Guerra**, a man who realized that if his tasks didn't move, he wouldn't either.  
-Witness more questionable life choices on Instagram:  
-[![Instagram](https://img.shields.io/badge/Instagram-%23E4405F.svg?style=for-the-badge&logo=Instagram&logoColor=white)](https://www.instagram.com/alexandreguerrra)
+Created by **Ale Guerra** of [Studio Guerra](https://guerra3d.com), a man who realized that if his tasks didn't move, he wouldn't either.
+Witness more questionable life choices on Instagram:
+[![Instagram](https://img.shields.io/badge/Instagram-%23E4405F.svg?style=for-the-badge&logo=Instagram&logoColor=white)](https://www.instagram.com/aleguerrra)
 
 ---
 *Dodoit is open-source. Clone it, tweak it, or just stare at the circles until you feel productive. Don't forget to leave a ⭐ if this app actually made you pay your bills on time.*
