@@ -1,6 +1,7 @@
 import tkinter as tk
-from tkinter import colorchooser
-import threading, json, os, sys, time, webbrowser, random, math, ctypes, winsound
+from tkinter import colorchooser, filedialog, messagebox
+import threading, json, os, sys, time, webbrowser, random, math, ctypes, winsound, uuid
+from ctypes import wintypes
 import customtkinter as ctk
 from pystray import Icon, Menu, MenuItem
 from PIL import Image, ImageDraw, ImageTk
@@ -20,7 +21,7 @@ def detect_windows_lang():
     return "pt-BR" if name.startswith("pt") else "EN"
 
 APP_ID = "StudioGuerra.Dodoit"
-APP_VERSION = "5.1"
+APP_VERSION = "5.2"
 WINDOW_TITLE = f"Dodoit  •  v{APP_VERSION}"
 
 def resource_path(name):
@@ -61,7 +62,97 @@ def register_app_identity():
     except Exception:
         pass
 
-SAVE_FILE = os.path.join(os.environ['APPDATA'], 'dodoit_v3_final.json')
+SAVE_FILE = os.path.join(os.environ['APPDATA'], 'dodoit_v3_final.json')   # notas (cópia local)
+CONFIG_FILE = os.path.join(os.environ['APPDATA'], 'dodoit_config.json')   # preferências deste PC
+SYNC_FILENAME = "dodoit_sync.json"   # arquivo compartilhado na pasta sincronizada
+_UNSET = object()
+
+def write_text_atomic(path, text):
+    # Grava num temporário e troca: o arquivo nunca fica pela metade (importante na nuvem)
+    tmp = os.path.join(os.path.dirname(path),
+                       f".{os.path.basename(path)}.{os.getpid()}.{threading.get_ident()}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+def find_google_drive():
+    # O Google Drive para computador monta "Meu Drive"/"My Drive" numa letra de unidade
+    for letter in "GHIJKLMNOPQRSTUVWXYZDEF":
+        for name in ("Meu Drive", "My Drive"):
+            path = f"{letter}:\\{name}"
+            try:
+                if os.path.isdir(path):
+                    return path
+            except OSError:
+                pass
+    return None
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.GetAncestor.restype = wintypes.HWND
+_user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+_user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+_user32.GetForegroundWindow.restype = wintypes.HWND
+_user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+_user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+_user32.MonitorFromWindow.restype = wintypes.HMONITOR
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+_user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+
+def set_capture_excluded(tk_window, excluded):
+    # WDA_EXCLUDEFROMCAPTURE: a janela continua visível pra você, mas some de
+    # compartilhamentos de tela, gravações e prints (Meet, Zoom, Teams, Discord, OBS)
+    try:
+        if not tk_window.winfo_ismapped():
+            return False
+        hwnd = _user32.GetAncestor(tk_window.winfo_id(), 2)  # GA_ROOT
+        return bool(_user32.SetWindowDisplayAffinity(hwnd, 0x11 if excluded else 0))
+    except Exception:
+        return False
+
+def fullscreen_app_active():
+    # 1) Estado oficial do Windows: jogo em tela cheia, apresentação ou app em tela cheia
+    try:
+        state = ctypes.c_int()
+        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 \
+                and state.value in (2, 3, 4):
+            return True
+    except Exception:
+        pass
+    # 2) Janela ativa sem barra de título cobrindo o monitor inteiro
+    #    (jogo em "janela sem bordas", vídeo em tela cheia no navegador)
+    try:
+        hwnd = _user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == os.getpid():
+            return False
+        cls = ctypes.create_unicode_buffer(64)
+        _user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+            return False
+        WS_CAPTION = 0x00C00000
+        if _user32.GetWindowLongW(hwnd, -16) & WS_CAPTION == WS_CAPTION:
+            return False
+        rect = wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(info)
+        _user32.GetMonitorInfoW(_user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))
+        m = info.rcMonitor
+        return (rect.left <= m.left and rect.top <= m.top
+                and rect.right >= m.right and rect.bottom >= m.bottom)
+    except Exception:
+        return False
 
 # Aparência global (CustomTkinter)
 ctk.set_appearance_mode("dark")
@@ -122,6 +213,33 @@ LANGUAGES = {
         "tip_edit": "Editar texto, cor, urgência e categoria",
         "tip_del": "Apagar esta nota",
         "tip_clear": "Apaga todo o histórico de concluídas",
+        "tip_settings": "Configurações: sincronização e exibição",
+        "tray_topmost": "Sempre na frente", "tray_settings": "Configurações",
+        "settings_title": "Configurações", "close_btn": "Fechar",
+        "sec_display": "Exibição",
+        "opt_topmost": "📌  Sempre na frente dos outros apps",
+        "opt_topmost_hint": "Desligado, as bolinhas ficam atrás da janela em que você estiver trabalhando.",
+        "opt_capture": "🙈  Esconder ao compartilhar ou gravar a tela",
+        "opt_capture_hint": "Você continua vendo as bolinhas, mas elas não aparecem para quem assiste "
+                            "(Meet, Zoom, Teams, Discord, OBS) nem em prints.",
+        "opt_fullscreen": "🎮  Esconder em jogos e vídeos em tela cheia",
+        "opt_fullscreen_hint": "Elas voltam sozinhas quando você sai da tela cheia.",
+        "sec_sync": "Sincronização entre computadores",
+        "sync_off": "○  Desativada — as notas ficam só neste computador.",
+        "sync_on": "●  Sincronizando com:",
+        "sync_last": "Última sincronização:",
+        "sync_waiting": "◌  Pasta indisponível agora — sincroniza assim que ela voltar:",
+        "sync_gdrive": "☁   Usar o Google Drive",
+        "sync_pick": "📁   Escolher outra pasta…",
+        "sync_disable": "Desativar sincronização",
+        "sync_hint": "Faça o mesmo nos outros computadores, escolhendo a mesma pasta. "
+                     "Funciona com Google Drive, OneDrive e Dropbox.",
+        "sync_no_gdrive": "Não encontrei o Google Drive neste computador.\n\n"
+                          "Instale o “Google Drive para computador” ou use “Escolher outra pasta…”.",
+        "sync_merge_q": "Esta pasta já tem notas de outro computador.\n\n"
+                        "Sim — juntar com as notas deste computador\n"
+                        "Não — usar só as notas que estão na nuvem",
+        "sync_error": "Não consegui usar esta pasta:",
         "tutorial_btn": "❓ Tutorial", "tutorial_title": "Como usar o Dodoit",
         "tutorial_text": (
             "Bem-vindo ao Dodoit! 🟡\n\n"
@@ -151,6 +269,10 @@ LANGUAGES = {
             "Fechar a janela minimiza para a bandeja — o app continua rodando. Clique duas "
             "vezes no ícone para reabrir, ou clique com o botão direito para pausar todas "
             "as bolinhas sem abrir o painel.\n\n"
+            "▸ CONFIGURAÇÕES ⚙\n"
+            "Sincronize as bolinhas entre seus computadores pelo Google Drive (ou OneDrive e "
+            "Dropbox). Ali você também decide se elas ficam sempre na frente, se somem de "
+            "compartilhamentos de tela e se se escondem em jogos e vídeos em tela cheia.\n\n"
             "▸ DICA\n"
             "Passe o mouse sobre qualquer botão para ver o que ele faz."
         )
@@ -195,6 +317,33 @@ LANGUAGES = {
         "tip_edit": "Edit text, color, urgency and category",
         "tip_del": "Delete this note",
         "tip_clear": "Erases the whole completed history",
+        "tip_settings": "Settings: sync and display",
+        "tray_topmost": "Always on top", "tray_settings": "Settings",
+        "settings_title": "Settings", "close_btn": "Close",
+        "sec_display": "Display",
+        "opt_topmost": "📌  Always on top of other apps",
+        "opt_topmost_hint": "When off, the balls stay behind the window you are working in.",
+        "opt_capture": "🙈  Hide when sharing or recording the screen",
+        "opt_capture_hint": "You still see the balls, but viewers don't "
+                            "(Meet, Zoom, Teams, Discord, OBS), and they stay out of screenshots.",
+        "opt_fullscreen": "🎮  Hide during fullscreen games and videos",
+        "opt_fullscreen_hint": "They come back on their own when you leave fullscreen.",
+        "sec_sync": "Sync between computers",
+        "sync_off": "○  Off — notes stay on this computer only.",
+        "sync_on": "●  Syncing with:",
+        "sync_last": "Last sync:",
+        "sync_waiting": "◌  Folder unavailable right now — syncs as soon as it's back:",
+        "sync_gdrive": "☁   Use Google Drive",
+        "sync_pick": "📁   Choose another folder…",
+        "sync_disable": "Turn off sync",
+        "sync_hint": "Do the same on your other computers, picking the same folder. "
+                     "Works with Google Drive, OneDrive and Dropbox.",
+        "sync_no_gdrive": "Google Drive wasn't found on this computer.\n\n"
+                          "Install “Google Drive for desktop” or use “Choose another folder…”.",
+        "sync_merge_q": "This folder already has notes from another computer.\n\n"
+                        "Yes — merge them with this computer's notes\n"
+                        "No — use only the notes in the cloud",
+        "sync_error": "Couldn't use this folder:",
         "tutorial_btn": "❓ Tutorial", "tutorial_title": "How to use Dodoit",
         "tutorial_text": (
             "Welcome to Dodoit! 🟡\n\n"
@@ -222,6 +371,10 @@ LANGUAGES = {
             "▸ TRAY (Windows clock area)\n"
             "Closing the window minimizes it to the tray — the app keeps running. Double-click "
             "the icon to reopen, or right-click it to pause every ball without opening the panel.\n\n"
+            "▸ SETTINGS ⚙\n"
+            "Sync your balls across computers with Google Drive (or OneDrive and Dropbox). "
+            "You also choose whether they stay on top, disappear from screen sharing and "
+            "hide during fullscreen games and videos.\n\n"
             "▸ TIP\n"
             "Hover over any button to see what it does."
         )
@@ -296,9 +449,12 @@ class Tooltip:
 # --- Bolinha flutuante (mantém a lógica original que já funciona) ---
 class PostItBall(tk.Toplevel):
     def __init__(self, parent, text, color, manager, start_time=None, duration_min=0, size=100, is_water=False,
-                 priority=False, category="", recurrence="none", interval_min=30):
+                 priority=False, category="", recurrence="none", interval_min=30,
+                 note_id=None, updated=None, expiry=_UNSET):
         super().__init__(parent)
         self.manager = manager
+        self.id = note_id or uuid.uuid4().hex     # identidade estável para sincronizar
+        self.updated = updated or time.time()     # última alteração feita pelo usuário
         self.text = text
         self.color = color
         self.start_time = start_time or time.time()
@@ -313,11 +469,14 @@ class PostItBall(tk.Toplevel):
         self.is_exploding = False
         self.is_sleeping = False
 
-        self.expiry_time = self.start_time + (duration_min * 60) if duration_min > 0 else None
+        if expiry is _UNSET:
+            self.expiry_time = self.start_time + (duration_min * 60) if duration_min > 0 else None
+        else:
+            self.expiry_time = expiry
         self.vw, self.vh, self.vl, self.vt = get_virtual_desktop_size()
 
         self.overrideredirect(True)
-        self.attributes("-topmost", True, "-alpha", 0.92, "-transparentcolor", KEY_COLOR)
+        self.attributes("-topmost", bool(manager.topmost), "-alpha", 0.92, "-transparentcolor", KEY_COLOR)
 
         self.x = random.randint(self.vl, self.vl + self.vw - self.size)
         self.y = random.randint(self.vt, self.vt + self.vh - self.size)
@@ -341,13 +500,9 @@ class PostItBall(tk.Toplevel):
                       activeforeground=fg, cursor="hand2", font=("Segoe UI", b_sz, "bold"))
 
         self.btn_ok = tk.Button(self.canvas, text="✓", command=self.complete, **b_opts)
-        self.btn_ok.place(relx=0.32, rely=0.75, anchor="center")
-
         self.btn_z = tk.Button(self.canvas, text="💤", command=lambda: self.snooze(5), **b_opts)
-        self.btn_z.place(relx=0.50, rely=0.75, anchor="center")
-
         self.btn_x = tk.Button(self.canvas, text="✕", command=self.handle_close, **b_opts)
-        self.btn_x.place(relx=0.68, rely=0.75, anchor="center")
+        self._place_buttons()
 
         L = lambda k: (lambda: LANGUAGES[self.manager.lang_var.get()][k])
         Tooltip(self.btn_ok, L("tip_done"))
@@ -360,7 +515,38 @@ class PostItBall(tk.Toplevel):
         self.dx, self.dy = random.choice([4, -4]), random.choice([4, -4])
         self.particles = []
         self.visible_since = self.start_time  # p/ acelerar água/alongar não fechados
+
+        # Nota agendada pro futuro (ex.: veio dormindo de outro PC) já nasce escondida
+        if self.start_time > time.time() + 1:
+            self.is_sleeping = True
+            self.withdraw()
+        elif manager.balls_hidden:
+            self.withdraw()
+        self.after(120, self._apply_window_prefs)
         self.animate()
+
+    BTN_POS = ((0.32, 0.75), (0.50, 0.75), (0.68, 0.75))
+
+    def _place_buttons(self):
+        for btn, (rx, ry) in zip((self.btn_ok, self.btn_z, self.btn_x), self.BTN_POS):
+            btn.place(relx=rx, rely=ry, anchor="center")
+
+    def _apply_window_prefs(self):
+        # "Sempre na frente" e "invisível em capturas", conforme as configurações
+        try:
+            if not self.winfo_exists():
+                return
+            self.attributes("-topmost", bool(self.manager.topmost))
+            set_capture_excluded(self, self.manager.hide_in_capture)
+        except Exception:
+            pass
+
+    def show_ball(self):
+        # Reaparece respeitando o que estiver escondendo a bolinha
+        if self.manager.balls_hidden or self.is_sleeping or self.is_exploding:
+            return
+        self.deiconify()
+        self.after(60, self._apply_window_prefs)
 
     PULSE_FRAMES = 10
 
@@ -421,8 +607,10 @@ class PostItBall(tk.Toplevel):
                 return
 
             now = time.time()
-            self.lift()
-            self.attributes("-topmost", True)
+            hidden = self.manager.balls_hidden
+            if self.manager.topmost and not hidden and not self.is_sleeping:
+                self.lift()
+                self.attributes("-topmost", True)
 
             if self.expiry_time and now >= self.expiry_time:
                 if self.is_water:
@@ -441,11 +629,11 @@ class PostItBall(tk.Toplevel):
 
             if self.is_sleeping and now >= self.start_time:
                 self.is_sleeping = False
-                self.deiconify()
                 self.visible_since = now      # reinicia a aceleração ao reaparecer
+                self.show_ball()
                 self.manager.alert(self.text)
 
-            if not self.is_sleeping and not self.paused and not self.manager.all_paused:
+            if not hidden and not self.is_sleeping and not self.paused and not self.manager.all_paused:
                 step_dx, step_dy = self.dx, self.dy
                 # Água/alongar ficam mais agitadas quanto mais tempo sem serem fechadas
                 if self.is_water:
@@ -468,7 +656,7 @@ class PostItBall(tk.Toplevel):
                         self._pulse_i = (self._pulse_i + 1) % len(self._frames)
                         self.canvas.itemconfig(self.circle, image=self._frames[self._pulse_i])
 
-            self.after(20, self.animate)
+            self.after(250 if hidden else 20, self.animate)   # escondida: só confere os horários
         except: pass
 
     def start_explosion(self, after="destroy"):
@@ -496,6 +684,8 @@ class PostItBall(tk.Toplevel):
         self.animate_explosion()
 
     def animate_explosion(self):
+        if not self.winfo_exists():   # removida no meio da explosão (ex.: apagada em outro PC)
+            return
         active = False
         for p in self.particles:
             if p['r'] > 0.5:
@@ -512,6 +702,8 @@ class PostItBall(tk.Toplevel):
             self._finish_explosion()
 
     def _finish_explosion(self):
+        if not self.winfo_exists():
+            return
         for p in self.particles:
             self.canvas.delete(p['id'])
         self.particles = []
@@ -521,9 +713,7 @@ class PostItBall(tk.Toplevel):
         # Recorrentes: restaura o visual e dorme até o próximo ciclo
         self.canvas.itemconfig(self.circle, state='normal')
         self.label.place(relx=0.5, rely=0.4, anchor="center")
-        self.btn_ok.place(relx=0.28, rely=0.76, anchor="center")
-        self.btn_z.place(relx=0.50, rely=0.76, anchor="center")
-        self.btn_x.place(relx=0.72, rely=0.76, anchor="center")
+        self._place_buttons()
         self.is_exploding = False
         now = time.time()
         if self._after_explode == "sleep_water":
@@ -535,6 +725,7 @@ class PostItBall(tk.Toplevel):
             self._sleep_interval(now)
         else:  # sleep_next (diária/semanal)
             self._sleep_until_next(now)
+        self.manager.note_changed(self)   # os outros computadores também escondem
         self.animate()
 
     def snooze(self, minutes=5):
@@ -545,6 +736,7 @@ class PostItBall(tk.Toplevel):
         if self.expiry_time:
             self.expiry_time += minutes * 60
         self.withdraw()
+        self.manager.note_changed(self)
 
     def apply_edit(self, text, color, priority=None, category=None):
         self.text = text
@@ -557,6 +749,39 @@ class PostItBall(tk.Toplevel):
         self.label.configure(text=text, bg=color, fg=fg)
         for b in (self.btn_x, self.btn_z, self.btn_ok):
             b.configure(bg=color, fg=fg, activebackground=self._lighten(color))
+
+    def to_dict(self):
+        return {"id": self.id, "updated": self.updated, "text": self.text, "color": self.color,
+                "start": self.start_time, "exp": self.expiry_time, "dur": self.duration_min,
+                "sz": self.size, "w": self.is_water, "prio": self.priority, "cat": self.category,
+                "rec": self.recurrence, "iv": self.interval_min}
+
+    def apply_remote(self, d):
+        # Aplica uma versão mais nova desta nota vinda de outro computador
+        now = time.time()
+        text, color = d.get("text", self.text), d.get("color", self.color)
+        prio, cat = bool(d.get("prio", False)), d.get("cat", "")
+        if (text, color, prio, cat) != (self.text, self.color, self.priority, self.category):
+            self.apply_edit(text, color, prio, cat)
+        self.duration_min = d.get("dur", 0)
+        self.recurrence = d.get("rec", "none")
+        self.interval_min = max(1, int(d.get("iv", 30) or 30))
+        self.start_time = d.get("start", now)
+        if "exp" in d:
+            self.expiry_time = d["exp"]
+        else:
+            self.expiry_time = self.start_time + self.duration_min * 60 if self.duration_min > 0 else None
+        self.updated = d.get("updated", now)
+        if self.is_exploding:
+            return
+        if self.start_time > now:
+            if not self.is_sleeping:
+                self.is_sleeping = True
+                self.withdraw()
+        elif self.is_sleeping:
+            self.is_sleeping = False
+            self.visible_since = now
+            self.show_ball()
 
     def _sleep_interval(self, now=None):
         # Dorme N minutos e reaparece (nota-lembrete recorrente por intervalo)
@@ -612,17 +837,37 @@ class AppManager:
 
         self.notes = []
         self.history = []
+        self.deleted = {}          # id -> quando foi apagada (propaga exclusões na sincronização)
+        self.hist_cleared = 0      # histórico limpo até este instante
         self.all_paused = False
+        self.balls_hidden = False  # escondidas automaticamente (tela cheia)
+        self._applying = False     # aplicando dados de fora: não registra exclusão nem salva
         self.selected_color = "#ffe066"
         self.size_var = tk.IntVar(value=100)
-        self.lang_var = tk.StringVar(value=detect_windows_lang())
+
+        self.cfg = self._load_config()
+        self.topmost = self.cfg["topmost"]
+        self.hide_in_capture = self.cfg["hide_capture"]
+        self.hide_fullscreen = self.cfg["hide_fullscreen"]
+        ctk.set_appearance_mode(str(self.cfg["theme"]).lower())
+        self.lang_var = tk.StringVar(value=self.cfg["lang"])
         self.root.protocol('WM_DELETE_WINDOW', self.root.withdraw)
+
+        # Sincronização: uma thread faz toda a leitura/gravação na pasta da nuvem,
+        # assim uma nuvem lenta nunca trava as bolinhas
+        self._sync_lock = threading.Lock()
+        self._pending_remote = None
+        self._sync_reset = True
+        self._sync_available = None
+        self._last_sync = None
 
         self._build_ui()
         self._build_tooltips()
         self.load_data()
         self.update_ui()
         threading.Thread(target=self.create_tray, daemon=True).start()
+        threading.Thread(target=self._sync_worker, daemon=True).start()
+        self.root.after(1500, self._fullscreen_tick)
         self.root.mainloop()
 
     def _build_ui(self):
@@ -637,13 +882,13 @@ class AppManager:
                                      font=ctk.CTkFont(size=12),
                                      fg_color="transparent", border_width=1,
                                      text_color=("gray10", "gray90"), command=self.show_tutorial)
-        self.tut_btn.pack(side="left", padx=(0, 10))
-        self.appear_lbl = ctk.CTkLabel(top_right, text="", font=ctk.CTkFont(size=11))
-        self.appear_lbl.pack(side="left", padx=(0, 6))
-        self.appear_menu = ctk.CTkOptionMenu(top_right, values=["Dark", "Light", "System"], width=90,
-                                             command=self._change_appearance)
-        self.appear_menu.set("Dark")
-        self.appear_menu.pack(side="left")
+        self.tut_btn.pack(side="left", padx=(0, 8))
+        # Tema, exibição e sincronização ficam juntos nas configurações
+        self.set_btn = ctk.CTkButton(top_right, text="⚙", width=36, height=28, corner_radius=8,
+                                     font=ctk.CTkFont(size=15),
+                                     fg_color="transparent", border_width=1,
+                                     text_color=("gray10", "gray90"), command=self.show_settings)
+        self.set_btn.pack(side="left")
 
         # Card do formulário
         card = ctk.CTkFrame(self.root, corner_radius=16)
@@ -738,13 +983,13 @@ class AppManager:
         self.l_l = ctk.CTkLabel(lang_row, text="", font=ctk.CTkFont(size=12))
         self.l_l.pack(side="left")
         self.l_m = ctk.CTkOptionMenu(lang_row, values=list(LANGUAGES.keys()), width=110,
-                                     variable=self.lang_var, command=self.update_ui)
+                                     variable=self.lang_var, command=self._on_lang)
         self.l_m.pack(side="left", padx=8)
-        self.notif_sw = ctk.CTkSwitch(lang_row, text="🔔", width=64, command=self.save_data)
-        self.notif_sw.select()
+        self.notif_sw = ctk.CTkSwitch(lang_row, text="🔔", width=64, command=self.save_config)
+        if self.cfg["notif"]: self.notif_sw.select()
         self.notif_sw.pack(side="right")
-        self.sound_sw = ctk.CTkSwitch(lang_row, text="🔊", width=64, command=self.save_data)
-        self.sound_sw.select()
+        self.sound_sw = ctk.CTkSwitch(lang_row, text="🔊", width=64, command=self.save_config)
+        if self.cfg["sound"]: self.sound_sw.select()
         self.sound_sw.pack(side="right", padx=(0, 4))
 
         # Rodapé (link pro site do estúdio)
@@ -798,6 +1043,12 @@ class AppManager:
     # --- ações de UI ---
     def _change_appearance(self, mode):
         ctk.set_appearance_mode(mode.lower())
+        self.cfg["theme"] = mode
+        self.save_config()
+
+    def _on_lang(self, value=None):
+        self.update_ui()
+        self.save_config()
 
     def _on_size(self, value):
         self.size_var.set({"P": 100, "M": 150, "G": 200}[value])
@@ -805,7 +1056,6 @@ class AppManager:
     def update_ui(self, *args):
         l = LANGUAGES[self.lang_var.get()]
         self.l_l.configure(text=l["lang_label"])
-        self.appear_lbl.configure(text=l["appearance_label"])
         self.tut_btn.configure(text=l["tutorial_btn"])
         self.t_l.configure(text=l["title"])
         self.c_btn.configure(text=l["color_btn"])
@@ -847,7 +1097,8 @@ class AppManager:
                             (self.wt_e, "tip_interval_e"), (self.st_b, "tip_stretch"),
                             (self.st_e, "tip_interval_e"), (self.sound_sw, "tip_sound"),
                             (self.notif_sw, "tip_notif"), (self.pause_btn, "tip_pause"),
-                            (self.filter_menu, "tip_filter"), (self.clear_btn, "tip_clear")):
+                            (self.filter_menu, "tip_filter"), (self.clear_btn, "tip_clear"),
+                            (self.set_btn, "tip_settings")):
             Tooltip(widget, L(key))
 
     def _on_rec(self, value):
@@ -897,6 +1148,200 @@ class AppManager:
             try: self.tray.update_menu()
             except: pass
 
+    # --- exibição ---
+    def set_topmost(self, value):
+        self.topmost = bool(value)
+        for n in list(self.notes):
+            n._apply_window_prefs()
+        self.save_config()
+        self._refresh_tray()
+
+    def set_hide_in_capture(self, value):
+        self.hide_in_capture = bool(value)
+        for n in list(self.notes):
+            n._apply_window_prefs()
+        self.save_config()
+
+    def set_hide_fullscreen(self, value):
+        self.hide_fullscreen = bool(value)
+        if not self.hide_fullscreen and self.balls_hidden:
+            self._set_balls_hidden(False)
+        self.save_config()
+
+    def _set_balls_hidden(self, hidden):
+        self.balls_hidden = hidden
+        now = time.time()
+        for n in list(self.notes):
+            try:
+                if hidden:
+                    n.withdraw()
+                else:
+                    n.visible_since = now      # não volta da partida já "acelerada"
+                    n.show_ball()
+            except Exception:
+                pass
+
+    def _fullscreen_tick(self):
+        try:
+            hide = self.hide_fullscreen and fullscreen_app_active()
+            if hide != self.balls_hidden:
+                self._set_balls_hidden(hide)
+        except Exception:
+            pass
+        self.root.after(1500, self._fullscreen_tick)
+
+    def _refresh_tray(self):
+        if getattr(self, 'tray', None):
+            try: self.tray.update_menu()
+            except Exception: pass
+
+    def _set_icon(self, win):
+        try: win.iconbitmap(resource_path("icone.ico"))
+        except Exception: pass
+
+    def show_settings(self):
+        l = LANGUAGES[self.lang_var.get()]
+        old = getattr(self, "_settings_dlg", None)
+        if old is not None and old.winfo_exists():
+            old.deiconify(); old.lift(); old.focus_force()
+            return
+        dlg = ctk.CTkToplevel(self.root)
+        self._settings_dlg = dlg
+        dlg.title(l["settings_title"])
+        dlg.geometry("420x660")
+        dlg.minsize(380, 460)
+        dlg.attributes("-topmost", True)
+        dlg.after(250, lambda: self._set_icon(dlg))   # o CTkToplevel troca o ícone ao abrir
+
+        ctk.CTkButton(dlg, text=l["close_btn"], height=38, corner_radius=12,
+                      font=ctk.CTkFont(size=13, weight="bold"), fg_color=ACCENT,
+                      hover_color=ACCENT_HOVER, command=dlg.destroy).pack(side="bottom", fill="x",
+                                                                          padx=16, pady=12)
+        body = ctk.CTkScrollableFrame(dlg, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=10, pady=(10, 0))
+        wrap = 320
+
+        def section(title):
+            ctk.CTkLabel(body, text=title, anchor="w",
+                         font=ctk.CTkFont(size=15, weight="bold")).pack(fill="x", padx=8, pady=(8, 6))
+            box = ctk.CTkFrame(body, corner_radius=12)
+            box.pack(fill="x", padx=4, pady=(0, 10))
+            return box
+
+        def option(box, text, hint, value, command):
+            sw = ctk.CTkSwitch(box, text=text, font=ctk.CTkFont(size=13))
+            sw.configure(command=lambda: command(sw.get() == 1))
+            if value: sw.select()
+            sw.pack(anchor="w", padx=14, pady=(12, 0))
+            # a dica fica recuada sob o texto do switch, então quebra mais cedo
+            ctk.CTkLabel(box, text=hint, justify="left", anchor="w", wraplength=wrap - 45,
+                         text_color="gray", font=ctk.CTkFont(size=11)).pack(fill="x", padx=(60, 14),
+                                                                            pady=(0, 2))
+
+        disp = section(l["sec_display"])
+        option(disp, l["opt_topmost"], l["opt_topmost_hint"], self.topmost, self.set_topmost)
+        option(disp, l["opt_capture"], l["opt_capture_hint"], self.hide_in_capture, self.set_hide_in_capture)
+        option(disp, l["opt_fullscreen"], l["opt_fullscreen_hint"], self.hide_fullscreen,
+               self.set_hide_fullscreen)
+        theme_row = ctk.CTkFrame(disp, fg_color="transparent")
+        theme_row.pack(fill="x", padx=14, pady=(10, 14))
+        ctk.CTkLabel(theme_row, text=l["appearance_label"], font=ctk.CTkFont(size=13)).pack(side="left")
+        theme = ctk.CTkOptionMenu(theme_row, values=["Dark", "Light", "System"], width=110,
+                                  command=self._change_appearance)
+        theme.set(self.cfg.get("theme", "Dark"))
+        theme.pack(side="left", padx=10)
+
+        sync = section(l["sec_sync"])
+        status = ctk.CTkLabel(sync, text="", justify="left", anchor="w", wraplength=wrap,
+                              font=ctk.CTkFont(size=12))
+        status.pack(fill="x", padx=14, pady=(12, 10))
+        btn = dict(height=36, corner_radius=10, font=ctk.CTkFont(size=13))
+        ctk.CTkButton(sync, text=l["sync_gdrive"], fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                      command=lambda: self._sync_use_gdrive(dlg), **btn).pack(fill="x", padx=14, pady=(0, 6))
+        ctk.CTkButton(sync, text=l["sync_pick"], fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"),
+                      command=lambda: self._sync_pick_folder(dlg), **btn).pack(fill="x", padx=14, pady=(0, 6))
+        off_btn = ctk.CTkButton(sync, text=l["sync_disable"], fg_color="transparent",
+                                text_color=("#b91c1c", "#f87171"), hover_color=("gray85", "gray25"),
+                                command=self._sync_disable, **btn)
+        off_btn.pack(fill="x", padx=14, pady=(0, 6))
+        ctk.CTkLabel(sync, text=l["sync_hint"], justify="left", anchor="w", wraplength=wrap,
+                     text_color="gray", font=ctk.CTkFont(size=11)).pack(fill="x", padx=14, pady=(2, 14))
+
+        def refresh():
+            if not dlg.winfo_exists():
+                return
+            l2 = LANGUAGES[self.lang_var.get()]
+            folder = self.cfg.get("sync_dir")
+            if not folder:
+                txt, color = l2["sync_off"], ("gray30", "gray70")
+                off_btn.configure(state="disabled")
+            else:
+                off_btn.configure(state="normal")
+                if self._sync_available is False:
+                    txt, color = f'{l2["sync_waiting"]}\n{folder}', ("#b45309", "#fbbf24")
+                else:
+                    txt, color = f'{l2["sync_on"]}\n{folder}', ("#15803d", "#4ade80")
+                    if self._last_sync:
+                        txt += f'\n{l2["sync_last"]} ' \
+                               f'{time.strftime("%H:%M:%S", time.localtime(self._last_sync))}'
+            status.configure(text=txt, text_color=color)
+            dlg.after(1000, refresh)
+
+        refresh()
+
+    def _sync_use_gdrive(self, parent):
+        l = LANGUAGES[self.lang_var.get()]
+        base = find_google_drive()
+        if not base:
+            messagebox.showinfo("Dodoit", l["sync_no_gdrive"], parent=parent)
+            return
+        self._enable_sync(os.path.join(base, "Dodoit"), parent)
+
+    def _sync_pick_folder(self, parent):
+        folder = filedialog.askdirectory(parent=parent,
+                                         initialdir=find_google_drive() or os.path.expanduser("~"))
+        if folder:
+            self._enable_sync(os.path.normpath(folder), parent)
+
+    def _enable_sync(self, folder, parent):
+        l = LANGUAGES[self.lang_var.get()]
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            messagebox.showerror("Dodoit", f'{l["sync_error"]}\n{folder}\n\n{e}', parent=parent)
+            return
+        path = os.path.join(folder, SYNC_FILENAME)
+        remote = None
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    remote = json.load(f)
+            except (OSError, ValueError):
+                remote = None          # ilegível: será regravado com as notas deste PC
+        if remote and (remote.get("notes") or remote.get("history")) \
+                and folder != self.cfg.get("sync_dir"):
+            if not messagebox.askyesno("Dodoit", l["sync_merge_q"], parent=parent):
+                for n in list(self.notes):          # "usar só a nuvem"
+                    self._drop_ball(n)
+                self.history, self.deleted, self.hist_cleared = [], {}, 0
+        self.cfg["sync_dir"] = folder
+        self.save_config()
+        with self._sync_lock:
+            self._sync_reset = True
+            self._pending_remote = None
+        if remote:
+            self._merge_remote(remote)
+        self.save_data()
+        self._last_sync = time.time()
+
+    def _sync_disable(self):
+        self.cfg["sync_dir"] = None
+        self.save_config()
+        with self._sync_lock:
+            self._sync_reset = True
+            self._pending_remote = None
+
     def log_done(self, n):
         self.history.append({"text": n.text, "cat": n.category, "color": n.color, "done": time.time()})
         self.history = self.history[-500:]
@@ -912,6 +1357,7 @@ class AppManager:
 
     def clear_history(self):
         self.history = []
+        self.hist_cleared = time.time()   # vale também para os outros computadores
         self.save_data()
         self.update_history()
 
@@ -987,8 +1433,7 @@ class AppManager:
 
         def do_save():
             n.apply_edit(entry.get() or n.text, tmp["color"], sw.get() == 1, cat_cb.get().strip())
-            self.save_data()
-            self.update_list()
+            self.note_changed(n)
             dlg.destroy()
 
         ctk.CTkButton(dlg, text=l["save_btn"], height=40, corner_radius=12,
@@ -1038,7 +1483,8 @@ class AppManager:
                         ex.apply_edit(text, ex.color)  # atualiza o texto pro idioma atual
                         if ex.is_sleeping:
                             ex.is_sleeping = False
-                            ex.deiconify()
+                            ex.show_ball()
+                        self.note_changed(ex)
                     return
 
         n = PostItBall(self.root, text, color or self.selected_color, self, start, dur,
@@ -1050,34 +1496,238 @@ class AppManager:
             self.urgent_sw.deselect()
         self.update_list()
 
+    # --- persistência e sincronização ---
+    def _load_config(self):
+        cfg = {"lang": detect_windows_lang(), "sound": True, "notif": True, "theme": "Dark",
+               "topmost": True, "hide_capture": False, "hide_fullscreen": True, "sync_dir": None}
+        try:
+            if os.path.exists(CONFIG_FILE):
+                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                    cfg.update(json.load(f))
+            elif os.path.exists(SAVE_FILE):
+                # migração: as versões anteriores guardavam as preferências junto das notas
+                with open(SAVE_FILE, "r", encoding="utf-8") as f:
+                    old = json.load(f)
+                for key in ("lang", "sound", "notif"):
+                    if key in old:
+                        cfg[key] = old[key]
+        except Exception:
+            pass
+        if cfg.get("lang") not in LANGUAGES:
+            cfg["lang"] = detect_windows_lang()
+        if cfg.get("theme") not in ("Dark", "Light", "System"):
+            cfg["theme"] = "Dark"
+        return cfg
+
+    def save_config(self):
+        # Preferências são deste computador: não vão para a pasta sincronizada
+        self.cfg.update({"lang": self.lang_var.get(),
+                         "sound": self.sound_sw.get() == 1, "notif": self.notif_sw.get() == 1,
+                         "topmost": self.topmost, "hide_capture": self.hide_in_capture,
+                         "hide_fullscreen": self.hide_fullscreen})
+        try:
+            write_text_atomic(CONFIG_FILE, json.dumps(self.cfg, ensure_ascii=False, indent=1))
+        except Exception:
+            pass
+
+    def _serialize(self):
+        return {"version": 2, "notes": [n.to_dict() for n in self.notes],
+                "deleted": self.deleted, "history": self.history, "hist_cleared": self.hist_cleared}
+
+    @staticmethod
+    def _signature(data):
+        # O que define se duas cópias divergem: quais notas (e em que versão), o que foi
+        # apagado e o histórico. Posição e ciclos automáticos não contam — senão os
+        # computadores ficariam regravando o arquivo um do outro sem parar.
+        return (tuple(sorted((d.get("id"), d.get("updated", 0)) for d in data.get("notes", []))),
+                tuple(sorted((data.get("deleted") or {}).items())),
+                tuple(sorted((h.get("done", 0), h.get("text", "")) for h in data.get("history", []))),
+                data.get("hist_cleared", 0))
+
     def save_data(self):
-        data = {"lang": self.lang_var.get(),
-                "sound": self.sound_sw.get() == 1, "notif": self.notif_sw.get() == 1,
-                "history": self.history,
-                "notes": [{"text": n.text, "color": n.color, "start": n.start_time,
-                           "dur": n.duration_min, "sz": n.size, "w": n.is_water,
-                           "prio": n.priority, "cat": n.category, "rec": n.recurrence,
-                           "iv": n.interval_min} for n in self.notes]}
-        with open(SAVE_FILE, 'w', encoding='utf-8') as f: json.dump(data, f)
+        text = json.dumps(self._serialize(), ensure_ascii=False)
+        try:
+            write_text_atomic(SAVE_FILE, text)     # cópia local: funciona mesmo sem internet
+        except Exception:
+            pass
+        if self.cfg.get("sync_dir"):
+            with self._sync_lock:
+                self._pending_remote = text        # a thread de sincronização envia
+
+    def note_changed(self, n):
+        n.updated = time.time()
+        self.save_data()
+        self.update_list()
 
     def load_data(self):
-        if os.path.exists(SAVE_FILE):
+        data = {}
+        try:
+            if os.path.exists(SAVE_FILE):
+                with open(SAVE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+        except Exception:
+            data = {}
+        self.history = data.get("history", [])
+        self.deleted = dict(data.get("deleted") or {})
+        self.hist_cleared = data.get("hist_cleared", 0)
+        migrated = False
+        for d in data.get("notes", []):
+            if not d.get("id"):                    # notas de versões antigas ganham identidade
+                d["id"] = uuid.uuid4().hex
+                d["updated"] = time.time()
+                migrated = True
+            self._ball_from_dict(d)
+        if self._dedupe_water() or migrated:
+            self.save_data()
+
+    def _ball_from_dict(self, d):
+        try:
+            n = PostItBall(self.root, d["text"], d["color"], self, d.get("start"), d.get("dur", 0),
+                           d.get("sz", 100), d.get("w", False), d.get("prio", False), d.get("cat", ""),
+                           d.get("rec", "none"), d.get("iv", 30), note_id=d.get("id"),
+                           updated=d.get("updated"), expiry=d["exp"] if "exp" in d else _UNSET)
+        except Exception:
+            return None
+        self.notes.append(n)
+        return n
+
+    def _dedupe_water(self):
+        # Água e Alongar existem uma vez só por cor. Se dois computadores criaram cada um
+        # a sua, os dois ficam com a de menor id (escolha igual nos dois, sem disputa).
+        groups = {}
+        for n in self.notes:
+            if n.is_water:
+                groups.setdefault(n.color.lower(), []).append(n)
+        changed = False
+        for group in groups.values():
+            group.sort(key=lambda x: x.id)
+            for loser in group[1:]:
+                self.deleted[loser.id] = max(time.time(), loser.updated)
+                self._drop_ball(loser)
+                changed = True
+        return changed
+
+    def _drop_ball(self, n):
+        # Tira a bolinha sem registrar exclusão (quem chamou já cuidou disso)
+        was, self._applying = self._applying, True
+        try:
+            n.destroy_and_remove()
+        except Exception:
+            pass
+        finally:
+            self._applying = was
+
+    def _merge_remote(self, remote):
+        now = time.time()
+        for k, v in (remote.get("deleted") or {}).items():
+            if v > self.deleted.get(k, 0):
+                self.deleted[k] = v
+        local = {n.id: n for n in self.notes}
+
+        for nid, ts in list(self.deleted.items()):        # 1) exclusões
+            n = local.get(nid)
+            if n and n.updated <= ts:
+                self._drop_ball(n)
+                local.pop(nid)
+
+        for d in remote.get("notes", []):                   # 2) notas novas e alteradas
+            nid = d.get("id")
+            if not nid or self.deleted.get(nid, 0) >= d.get("updated", 0):
+                continue
+            n = local.get(nid)
+            if n is None:
+                n = self._ball_from_dict(d)
+                if n:
+                    local[nid] = n
+            elif d.get("updated", 0) > n.updated:
+                n.apply_remote(d)
+
+        self._dedupe_water()                                 # 3) uma água/alongar por cor
+
+        self.hist_cleared = max(self.hist_cleared, remote.get("hist_cleared", 0))   # 4) histórico
+        seen = {(h.get("done"), h.get("text")) for h in self.history}
+        for h in remote.get("history", []):
+            key = (h.get("done"), h.get("text"))
+            if key not in seen:
+                self.history.append(h)
+                seen.add(key)
+        self.history = sorted((h for h in self.history if h.get("done", 0) > self.hist_cleared),
+                              key=lambda h: h.get("done", 0))[-500:]
+
+        self.deleted = {k: v for k, v in self.deleted.items() if now - v < 30 * 86400}
+        self.update_list()
+        self.update_history()
+        # Se este computador sabe de algo que a nuvem ainda não tem, devolve a versão juntada
+        if self._signature(self._serialize()) != self._signature(remote):
+            self.save_data()
+
+    def _on_remote_data(self, data):
+        try:
+            self._merge_remote(data)
+            self._last_sync = time.time()
+        except Exception:
+            pass
+
+    def _sync_worker(self):
+        known = None            # (mtime, tamanho) da última versão lida ou gravada
+        asked_initial = False
+        while True:
             try:
-                with open(SAVE_FILE, 'r', encoding='utf-8') as f:
-                    c = json.load(f)
-                    self.lang_var.set(c.get("lang", detect_windows_lang()))
-                    if not c.get("sound", True): self.sound_sw.deselect()
-                    if not c.get("notif", True): self.notif_sw.deselect()
-                    self.history = c.get("history", [])
-                    for i in c.get("notes", []):
-                        self.add_note(i['text'], i['color'], i['start'], i['dur'], i['sz'], i['w'],
-                                      save=False, prio=i.get('prio', False), cat=i.get('cat', ''),
-                                      rec=i.get('rec', 'none'), iv=i.get('iv', 30))
-            except: pass
+                with self._sync_lock:
+                    folder = self.cfg.get("sync_dir")
+                    pending, self._pending_remote = self._pending_remote, None
+                    if self._sync_reset:
+                        known, asked_initial, self._sync_reset = None, False, False
+                if not folder:
+                    self._sync_available = None
+                else:
+                    path = os.path.join(folder, SYNC_FILENAME)
+                    self._sync_available = os.path.isdir(folder)
+                    if self._sync_available:
+                        sig = None
+                        if os.path.exists(path):
+                            st = os.stat(path)
+                            sig = (st.st_mtime_ns, st.st_size)
+                        if sig is not None and sig != known:
+                            # Outro computador mudou algo: lê e deixa o painel juntar.
+                            # O envio pendente é descartado porque a junção regrava tudo.
+                            try:
+                                with open(path, "r", encoding="utf-8") as f:
+                                    data = json.load(f)
+                                known = sig
+                                self.root.after(0, lambda d=data: self._on_remote_data(d))
+                            except (ValueError, OSError):
+                                with self._sync_lock:     # arquivo ainda chegando: tenta de novo
+                                    if self._pending_remote is None:
+                                        self._pending_remote = pending
+                        elif pending is not None:
+                            try:
+                                write_text_atomic(path, pending)
+                                st = os.stat(path)
+                                known = (st.st_mtime_ns, st.st_size)
+                                self._last_sync = time.time()
+                            except OSError:
+                                with self._sync_lock:     # nuvem ocupada: tenta na próxima volta
+                                    if self._pending_remote is None:
+                                        self._pending_remote = pending
+                        elif sig is None and not asked_initial:
+                            asked_initial = True          # pasta nova: publica as notas deste PC
+                            self.root.after(0, self.save_data)
+                    elif pending is not None:
+                        with self._sync_lock:             # sem acesso agora: guarda para depois
+                            if self._pending_remote is None:
+                                self._pending_remote = pending
+            except Exception:
+                pass
+            time.sleep(2.5)
 
     def remove_note(self, obj):
         if obj in self.notes:
-            self.notes.remove(obj); self.save_data(); self.update_list()
+            self.notes.remove(obj)
+            if not self._applying:
+                self.deleted[obj.id] = time.time()
+                self.save_data()
+            self.update_list()
 
     def update_list(self):
         l = LANGUAGES[self.lang_var.get()]
@@ -1144,6 +1794,12 @@ class AppManager:
     def _tray_toggle_pause(self, icon=None, item=None):
         self.root.after(0, self.toggle_pause)
 
+    def _tray_toggle_topmost(self, icon=None, item=None):
+        self.root.after(0, lambda: self.set_topmost(not self.topmost))
+
+    def _tray_settings(self, icon=None, item=None):
+        self.root.after(0, lambda: (self.root.deiconify(), self.show_settings()))
+
     def _tray_quit(self, icon=None, item=None):
         try: self.tray.stop()
         except: pass
@@ -1163,6 +1819,11 @@ class AppManager:
                               MenuItem(lambda i: self._tray_text("tray_pause"),
                                        self._tray_toggle_pause,
                                        checked=lambda i: self.all_paused),
+                              MenuItem(lambda i: self._tray_text("tray_topmost"),
+                                       self._tray_toggle_topmost,
+                                       checked=lambda i: self.topmost),
+                              MenuItem(lambda i: self._tray_text("tray_settings"),
+                                       self._tray_settings),
                               Menu.SEPARATOR,
                               MenuItem(lambda i: self._tray_text("tray_quit"), self._tray_quit)))
         self.tray.run()

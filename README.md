@@ -18,7 +18,10 @@ Let's face it: traditional sticky notes are where productivity goes to die. You 
 - **Categories & Filters:** Tag your failures—"work", "home", "client that never pays"—and filter the list to feel organized while doing nothing.
 - **Recurring Reminders:** Set any note to come back **every X minutes**, daily, or weekly. Some guilt deserves to be rescheduled automatically. Forever.
 - **Tooltips Everywhere:** Hover any button and it explains itself. No manual required (there's a tutorial anyway).
-- **Tray Quick-Pause:** Right-click the tray icon to freeze every ball without even opening the panel. Perfect for screen-sharing.
+- **Tray Quick-Pause:** Right-click the tray icon to freeze every ball without even opening the panel.
+- **Sync Across Computers (New!):** Point Dodoit at a Google Drive, OneDrive or Dropbox folder and your guilt follows you from the office PC to the home PC. No login, no API keys—just a file the cloud already knows how to move. Deletions sync too, so finishing a task at home actually counts.
+- **Stealth Mode (New!):** Turn on "hide when sharing the screen" and the balls vanish from Meet, Zoom, Teams, Discord and OBS—while *you* still see them. Your boss never needs to know about "PAY RENT".
+- **Gamer Mode (New!):** Balls hide automatically during fullscreen games and videos, and come back the moment you alt-tab to reality. You can also switch off "always on top" entirely if you prefer your reminders polite.
 - **✅ Stats & History:** Today / 7 days / total counters of completed tasks. Finally, a graph of you being functional.
 - **Native Notifications & Sounds:** Windows toasts signed **DODOIT** (not "python launcher", we have standards) + a gentle *ding* when you complete something.
 - **Hover to Pause:** Because we aren't monsters. If you actually decide to work, just hover your mouse over the ball and it will stop moving—much like your career progress.

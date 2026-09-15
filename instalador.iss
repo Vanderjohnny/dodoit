@@ -2,7 +2,7 @@
 ; Compilar com: ISCC.exe instalador.iss
 
 #define MyAppName "DODOIT"
-#define MyAppVersion "5.1"
+#define MyAppVersion "5.2"
 #define MyAppPublisher "Studio Guerra"
 #define MyAppURL "https://guerra3d.com"
 #define MyAppExeName "DODOIT.exe"
