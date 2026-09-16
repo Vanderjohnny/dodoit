@@ -898,17 +898,17 @@ class AppManager:
         self.t_l.pack(anchor="w", padx=18, pady=(12, 6))
 
         # Texto
-        self.entry = ctk.CTkEntry(card, height=40, corner_radius=10)
+        self.entry = ctk.CTkEntry(card, height=36, corner_radius=10)
         self.entry.pack(fill="x", padx=18, pady=(0, 8))
 
         # Cor
         color_row = ctk.CTkFrame(card, fg_color="transparent")
         color_row.pack(fill="x", padx=18, pady=(0, 8))
-        self.color_swatch = ctk.CTkFrame(color_row, width=40, height=40, corner_radius=10,
+        self.color_swatch = ctk.CTkFrame(color_row, width=36, height=36, corner_radius=10,
                                          fg_color=self.selected_color)
         self.color_swatch.pack(side="left")
         self.color_swatch.pack_propagate(False)
-        self.c_btn = ctk.CTkButton(color_row, text="", corner_radius=10, height=40,
+        self.c_btn = ctk.CTkButton(color_row, text="", corner_radius=10, height=36,
                                    command=self.pick_color, fg_color="transparent",
                                    border_width=1, text_color=("gray10", "gray90"))
         self.c_btn.pack(side="left", fill="x", expand=True, padx=(10, 0))
@@ -925,15 +925,15 @@ class AppManager:
         self.d_l.pack(anchor="w", padx=18)
         d_row = ctk.CTkFrame(card, fg_color="transparent")
         d_row.pack(fill="x", padx=18, pady=(4, 10))
-        self.d_e = ctk.CTkEntry(d_row, width=90, height=36, corner_radius=10, justify="center")
+        self.d_e = ctk.CTkEntry(d_row, width=90, height=34, corner_radius=10, justify="center")
         self.d_e.insert(0, "0")
         self.d_e.pack(side="left")
         self._rec_idx = 0
-        self.rec_menu = ctk.CTkOptionMenu(d_row, values=["—"], height=36,
+        self.rec_menu = ctk.CTkOptionMenu(d_row, values=["—"], height=34,
                                           font=ctk.CTkFont(size=12), command=self._on_rec)
         self.rec_menu.pack(side="left", fill="x", expand=True, padx=(10, 0))
         # aparece só quando a recorrência é "a cada X min"
-        self.rec_e = ctk.CTkEntry(d_row, width=58, height=36, corner_radius=10, justify="center")
+        self.rec_e = ctk.CTkEntry(d_row, width=58, height=34, corner_radius=10, justify="center")
         self.rec_e.insert(0, "30")
 
         # Urgente + categoria
@@ -941,25 +941,25 @@ class AppManager:
         self.cat_l.pack(anchor="w", padx=18)
         pc_row = ctk.CTkFrame(card, fg_color="transparent")
         pc_row.pack(fill="x", padx=18, pady=(4, 10))
-        self.cat_cb = ctk.CTkComboBox(pc_row, values=[""], height=36, corner_radius=10)
+        self.cat_cb = ctk.CTkComboBox(pc_row, values=[""], height=34, corner_radius=10)
         self.cat_cb.set("")
         self.cat_cb.pack(side="left", fill="x", expand=True)
         self.urgent_sw = ctk.CTkSwitch(pc_row, text="", progress_color="#ef4444")
         self.urgent_sw.pack(side="left", padx=(12, 0))
 
         # Botões
-        self.ln_b = ctk.CTkButton(card, text="", height=44, corner_radius=12,
-                                  font=ctk.CTkFont(size=14, weight="bold"),
+        self.ln_b = ctk.CTkButton(card, text="", height=38, corner_radius=12,
+                                  font=ctk.CTkFont(size=13, weight="bold"),
                                   fg_color=ACCENT, hover_color=ACCENT_HOVER, command=self.add_note)
         self.ln_b.pack(fill="x", padx=18, pady=(0, 8))
 
         wt_row = ctk.CTkFrame(card, fg_color="transparent")
         wt_row.pack(fill="x", padx=18, pady=(0, 8))
-        self.wt_b = ctk.CTkButton(wt_row, text="", height=40, corner_radius=12,
-                                  font=ctk.CTkFont(size=13, weight="bold"),
+        self.wt_b = ctk.CTkButton(wt_row, text="", height=36, corner_radius=12,
+                                  font=ctk.CTkFont(size=12, weight="bold"),
                                   fg_color=WATER_COLOR, hover_color=WATER_HOVER, command=self.add_water)
         self.wt_b.pack(side="left", fill="x", expand=True)
-        self.wt_e = ctk.CTkEntry(wt_row, width=56, height=40, corner_radius=10, justify="center")
+        self.wt_e = ctk.CTkEntry(wt_row, width=56, height=36, corner_radius=10, justify="center")
         self.wt_e.insert(0, "30")
         self.wt_e.pack(side="left", padx=(8, 4))
         ctk.CTkLabel(wt_row, text="min", font=ctk.CTkFont(size=12)).pack(side="left")
@@ -967,11 +967,11 @@ class AppManager:
         # Alongar (intervalo definido pelo usuário)
         st_row = ctk.CTkFrame(card, fg_color="transparent")
         st_row.pack(fill="x", padx=18, pady=(0, 16))
-        self.st_b = ctk.CTkButton(st_row, text="", height=40, corner_radius=12,
-                                  font=ctk.CTkFont(size=13, weight="bold"),
+        self.st_b = ctk.CTkButton(st_row, text="", height=36, corner_radius=12,
+                                  font=ctk.CTkFont(size=12, weight="bold"),
                                   fg_color=STRETCH_COLOR, hover_color=STRETCH_HOVER, command=self.add_stretch)
         self.st_b.pack(side="left", fill="x", expand=True)
-        self.st_e = ctk.CTkEntry(st_row, width=56, height=40, corner_radius=10, justify="center")
+        self.st_e = ctk.CTkEntry(st_row, width=56, height=36, corner_radius=10, justify="center")
         self.st_e.insert(0, "60")
         self.st_e.pack(side="left", padx=(8, 4))
         ctk.CTkLabel(st_row, text="min", font=ctk.CTkFont(size=12)).pack(side="left")

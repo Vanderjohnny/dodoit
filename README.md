@@ -63,7 +63,7 @@ ISCC.exe instalador.iss
 
 Created by **Ale Guerra** of [Studio Guerra](https://guerra3d.com), a man who realized that if his tasks didn't move, he wouldn't either.
 Witness more questionable life choices on Instagram:
-[![Instagram](https://img.shields.io/badge/Instagram-%23E4405F.svg?style=for-the-badge&logo=Instagram&logoColor=white)](https://www.instagram.com/aleguerrra)
+[![Instagram](https://img.shields.io/badge/Instagram-%23E4405F.svg?style=for-the-badge&logo=Instagram&logoColor=white)](https://www.instagram.com/alexandreguerrra)
 
 ---
 *Dodoit is open-source. Clone it, tweak it, or just stare at the circles until you feel productive. Don't forget to leave a ⭐ if this app actually made you pay your bills on time.*
