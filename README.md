@@ -12,6 +12,8 @@ Let's face it: traditional sticky notes are where productivity goes to die. You 
 
 - **Aggressive Movement:** Notes bounce around your screen like a toddler on espresso. If you don't do the task, at least you can play the "will it hit the corner perfectly?" game.
 - **The Rage System:** Ignore the 💧 Water or 🧘 Stretch reminder and it gets **faster**. Up to 4× speed. It's not a bug—it's your hydration screaming at you. Both intervals are configurable, in case you're not *that* thirsty.
+- **Floating Water Bar (New!):** A tiny draggable bar shows how many liters you drank today against your goal. Hit ✓ on the water ball (or **+** on the bar) to log a cup; ✕ dismisses it without the lie. Resets at midnight, syncs across computers, turns green when you finally behave like a hydrated adult.
+- **Self-Updating (New!):** On launch, Dodoit checks GitHub Releases, verifies the installer's SHA-256, installs it silently and reopens itself. You can turn it off in Settings, but then the forgetting is on you.
 - **‼ Urgent Mode:** Flip one switch and the ball pulses with a red ring like it's about to detonate. Because some deadlines *are* bombs.
 - **Particle Explosions:** Finish (✓) or dismiss (✕) a note and it bursts into a satisfying shower of tiny balls. Procrastination has never felt this rewarding.
 - **Snooze Button (💤):** The ball vanishes for 5 minutes and comes back. Just like your motivation.
@@ -58,6 +60,16 @@ python -m PyInstaller --noconfirm --onefile --windowed --name DODOIT --icon icon
 # Installer (Inno Setup 6)
 ISCC.exe instalador.iss
 ```
+
+### Publishing an update
+
+The auto-updater reads the **latest** GitHub Release. For installed copies to pick it up:
+
+1. Bump the version in both `APP_VERSION` (`dodoit.py`) and `MyAppVersion` (`instalador.iss`).
+2. Tag the release `vX.Y` (e.g. `v5.3`), not as a draft or pre-release.
+3. Attach the installer named exactly `DODOIT-Setup.exe`.
+
+Versions before 5.3 have no updater, so they need one last manual install.
 
 ## 👤 The Mastermind
 

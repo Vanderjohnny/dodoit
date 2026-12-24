@@ -1,10 +1,11 @@
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox
 import threading, json, os, sys, time, webbrowser, random, math, ctypes, winsound, uuid
+import hashlib, re, subprocess, tempfile, urllib.request
 from ctypes import wintypes
 import customtkinter as ctk
 from pystray import Icon, Menu, MenuItem
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 def get_virtual_desktop_size():
     user32 = ctypes.windll.user32
@@ -21,7 +22,7 @@ def detect_windows_lang():
     return "pt-BR" if name.startswith("pt") else "EN"
 
 APP_ID = "StudioGuerra.Dodoit"
-APP_VERSION = "5.2"
+APP_VERSION = "5.3"
 WINDOW_TITLE = f"Dodoit  •  v{APP_VERSION}"
 
 def resource_path(name):
@@ -154,6 +155,100 @@ def fullscreen_app_active():
     except Exception:
         return False
 
+def point_on_screen(x, y):
+    # Falso quando o ponto caiu fora de todos os monitores (ex.: segundo monitor desligado)
+    try:
+        return bool(_user32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 0))
+    except Exception:
+        return True
+
+_user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+_user32.MonitorFromPoint.restype = wintypes.HMONITOR
+
+def day_start(ts=None):
+    # Meia-noite local do dia de ts
+    lt = time.localtime(ts)
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+
+# --- Atualização automática pelas Releases do GitHub ---
+UPDATE_API = "https://api.github.com/repos/Vanderjohnny/dodoit/releases/latest"
+UPDATE_DOWNLOAD_PREFIX = "https://github.com/Vanderjohnny/dodoit/releases/download/"
+UPDATE_PAGE = "https://github.com/Vanderjohnny/dodoit/releases/latest"
+UPDATE_ASSET = "DODOIT-Setup.exe"
+UPDATE_MAX_BYTES = 300 * 1024 * 1024
+
+def parse_version(tag):
+    # "v5.3" -> (5, 3, 0); etiquetas fora desse padrão são ignoradas
+    m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", (tag or "").strip())
+    return tuple(int(g or 0) for g in m.groups()) if m else None
+
+def find_update():
+    # Devolve {"version", "url", "sha256"} se houver versão mais nova, senão None
+    req = urllib.request.Request(UPDATE_API, headers={"User-Agent": "Dodoit",
+                                                      "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        rel = json.loads(r.read(2 * 1024 * 1024).decode("utf-8"))
+    version = parse_version(rel.get("tag_name"))
+    if not version or version <= parse_version(APP_VERSION):
+        return None
+    for a in rel.get("assets", []):
+        url, digest = a.get("browser_download_url") or "", a.get("digest") or ""
+        if a.get("name") == UPDATE_ASSET and url.startswith(UPDATE_DOWNLOAD_PREFIX) \
+                and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+            return {"version": rel["tag_name"].lstrip("v"), "url": url, "sha256": digest[7:].lower()}
+    return None                 # versão publicada ainda sem instalador conferível
+
+def download_update(info):
+    # Baixa para uma pasta temporária nova e só aceita se o SHA-256 bater com o do GitHub
+    path = os.path.join(tempfile.mkdtemp(prefix="dodoit_update_"), UPDATE_ASSET)
+    sha, total = hashlib.sha256(), 0
+    try:
+        req = urllib.request.Request(info["url"], headers={"User-Agent": "Dodoit"})
+        with urllib.request.urlopen(req, timeout=30) as r, open(path, "wb") as f:
+            while True:
+                block = r.read(256 * 1024)
+                if not block:
+                    break
+                total += len(block)
+                if total > UPDATE_MAX_BYTES:
+                    raise ValueError("instalador grande demais")
+                sha.update(block)
+                f.write(block)
+        if sha.hexdigest() != info["sha256"]:
+            raise ValueError("arquivo corrompido")
+    except Exception:
+        remove_update_file(path)
+        raise
+    return path
+
+def remove_update_file(path):
+    try:
+        os.remove(path)
+        os.rmdir(os.path.dirname(path))
+    except OSError:
+        pass
+
+def clean_old_updates():
+    # Instaladores de atualizações anteriores (o que ainda estiver em uso fica para depois)
+    base = tempfile.gettempdir()
+    for name in os.listdir(base):
+        if name.startswith("dodoit_update_"):
+            remove_update_file(os.path.join(base, name, UPDATE_ASSET))
+
+def is_installed():
+    # Só a cópia instalada (com desinstalador ao lado) se atualiza sozinha
+    return getattr(sys, "frozen", False) and \
+        os.path.exists(os.path.join(os.path.dirname(sys.executable), "unins000.exe"))
+
+def run_installer(path):
+    # O instalador espera este processo fechar, troca o .exe e reabre o app (/RELAUNCH).
+    # Sem as variáveis do PyInstaller, senão o app reaberto procuraria a pasta temporária desta cópia.
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("_PYI") and k.upper() != "_MEIPASS2"}
+    ctypes.windll.kernel32.SetDllDirectoryW(None)
+    subprocess.Popen([path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                      f"/RELAUNCH={sys.executable}"], env=env, close_fds=True)
+
 # Aparência global (CustomTkinter)
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -165,6 +260,20 @@ WATER_HOVER = "#0284c7"
 STRETCH_COLOR = "#22c55e"
 STRETCH_HOVER = "#16a34a"
 
+# Superfícies do painel (claro, escuro)
+BG = ("#eef2f7", "#0f141d")
+CARD = ("#ffffff", "#1a212e")
+FIELD = ("#f1f5f9", "#111722")
+LINE = ("#d5dde8", "#2c3647")
+MUTED = ("#5b6676", "#94a1b5")
+TEXT = ("#111827", "#eef2f7")
+SOFT_HOVER = ("#e2e8f0", "#263041")
+PALETTE = ["#ffe066", "#fb923c", "#f87171", "#f472b6", "#a78bfa", "#60a5fa", "#4ade80"]
+
+CUP_CHOICES = [100, 150, 200, 250, 300, 350, 400, 500, 600, 750, 1000]     # ml
+GOAL_CHOICES = [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000]            # ml
+WATER_KEEP_DAYS = 7
+
 # Cor-chave da transparência (mesmo valor exato na janela, no canvas e na imagem PIL)
 KEY_COLOR = "#7e7f7e"
 KEY_RGB = (126, 127, 126)
@@ -174,12 +283,29 @@ DONE_SOUND = r"C:\Windows\Media\Windows Print complete.wav"
 
 LANGUAGES = {
     "pt-BR": {
+        "tab_notes": "Notas", "tab_health": "Saúde", "tab_done": "Concluídas",
+        "more_opts": "Mais opções  ▾", "less_opts": "Menos opções  ▴",
+        "water_today": "Água hoje", "cup_label": "Copo", "goal_label": "Meta diária",
+        "show_bar": "Mostrar barrinha flutuante", "goal_done": "Meta de água atingida! 💧",
+        "reminders": "Lembretes", "rem_water": "💧  Beber água", "rem_stretch": "🧘  Alongar",
+        "rem_start": "Ativar", "rem_restart": "Reiniciar", "every": "a cada",
+        "active_title": "Notas ativas", "hide_bar": "Esconder barrinha",
+        "tip_plus": "Somar um copo", "tip_minus": "Tirar um copo",
+        "tip_bar": "Arraste para mover. Duplo clique abre o painel.",
+        "sec_general": "Geral", "opt_sound": "🔊  Sons", "opt_notif": "🔔  Notificações do Windows",
+        "sec_update": "Atualizações", "opt_update": "Atualizar automaticamente ao abrir",
+        "opt_update_hint": "Baixa a versão nova do GitHub, instala e reabre o app sozinho.",
+        "upd_check": "Procurar atualização agora", "upd_idle": "Versão instalada:",
+        "upd_checking": "Procurando atualização…", "upd_latest": "Você já tem a versão mais recente:",
+        "upd_downloading": "Baixando a versão", "upd_installing": "Instalando a versão",
+        "upd_error": "Não foi possível atualizar agora. Verifique a internet e tente de novo.",
+        "upd_manual": "Há uma versão nova. Baixe o instalador na página que abriu:",
         "title": "Nova Nota", "color_btn": "Escolher cor", "text_label": "Texto:",
-        "size_label": "Tamanho", "repeat_label": "Duração (minutos):",
-        "launch_btn": "＋  Lançar Nota", "water_btn": "💧  ÁGUA",
+        "repeat_label": "Duração (minutos):",
+        "launch_btn": "＋  Lançar Nota", 
         "manage_label": "Ativas / Agendadas", "delete_btn": "Deletar",
         "water_text": "BEBER ÁGUA! 💧", "lang_label": "Idioma:",
-        "stretch_btn": "🧘  ALONGAR", "stretch_text": "ALONGAR! 🧘",
+        "stretch_text": "ALONGAR! 🧘",
         "appearance_label": "Tema:", "empty_list": "Nenhuma nota ativa ainda.",
         "size_p": "Pequena", "size_m": "Média", "size_g": "Grande",
         "text_placeholder": "O que você não pode esquecer?",
@@ -205,15 +331,13 @@ LANGUAGES = {
         "tip_interval_e": "Intervalo em minutos entre os lembretes",
         "tip_pause": "Congela o movimento de todas as bolinhas",
         "tip_filter": "Mostra só as notas desta categoria",
-        "tip_sound": "Liga/desliga os sons",
-        "tip_notif": "Liga/desliga as notificações do Windows",
         "tip_tutorial": "Como usar o Dodoit",
         "tip_done": "Marcar como concluída",
         "tip_snooze": "Esconder por 5 minutos",
         "tip_edit": "Editar texto, cor, urgência e categoria",
         "tip_del": "Apagar esta nota",
         "tip_clear": "Apaga todo o histórico de concluídas",
-        "tip_settings": "Configurações: sincronização e exibição",
+        "tip_settings": "Configurações: idioma, sons, exibição, sincronização e atualizações",
         "tray_topmost": "Sempre na frente", "tray_settings": "Configurações",
         "settings_title": "Configurações", "close_btn": "Fechar",
         "sec_display": "Exibição",
@@ -240,7 +364,7 @@ LANGUAGES = {
                         "Sim — juntar com as notas deste computador\n"
                         "Não — usar só as notas que estão na nuvem",
         "sync_error": "Não consegui usar esta pasta:",
-        "tutorial_btn": "❓ Tutorial", "tutorial_title": "Como usar o Dodoit",
+        "tutorial_title": "Como usar o Dodoit",
         "tutorial_text": (
             "Bem-vindo ao Dodoit! 🟡\n\n"
             "▸ CRIAR UMA NOTA\n"
@@ -258,13 +382,17 @@ LANGUAGES = {
             "ideal para lembretes repetidos. Diária ou Semanal trazem a nota de volta "
             "no mesmo horário.\n\n"
             "▸ ÁGUA E ALONGAR 💧🧘\n"
-            "Botões de lembrete prontos. Digite o intervalo em minutos ao lado de cada um. "
+            "Na aba Saúde, digite o intervalo em minutos e ative cada lembrete. "
             "Se você demorar a fechá-los, eles ficam cada vez mais rápidos!\n\n"
+            "▸ QUANTO VOCÊ JÁ BEBEU\n"
+            "O ✓ da bolinha de água soma um copo; o ✕ dispensa sem somar. A barrinha flutuante "
+            "mostra o total do dia: use + e − para corrigir e arraste para mudar de lugar. "
+            "O total zera à meia-noite. Copo e meta ficam na aba Saúde.\n\n"
             "▸ PAINEL\n"
-            "Aba 📋 mostra as ativas (com filtro e ⏸ para pausar o movimento de todas). "
-            "Aba ✅ mostra as concluídas e suas estatísticas (hoje / 7 dias / total).\n\n"
+            "A aba Notas mostra as ativas (com filtro e ⏸ para pausar o movimento de todas). "
+            "A aba Concluídas mostra o histórico e suas estatísticas (hoje / 7 dias / total).\n\n"
             "▸ SONS E NOTIFICAÇÕES 🔊🔔\n"
-            "Ative ou desative pelos botões ao lado do idioma.\n\n"
+            "Ative ou desative em Configurações, onde também fica o idioma.\n\n"
             "▸ BANDEJA (relógio do Windows)\n"
             "Fechar a janela minimiza para a bandeja — o app continua rodando. Clique duas "
             "vezes no ícone para reabrir, ou clique com o botão direito para pausar todas "
@@ -278,12 +406,29 @@ LANGUAGES = {
         )
     },
     "EN": {
+        "tab_notes": "Notes", "tab_health": "Health", "tab_done": "Done",
+        "more_opts": "More options  ▾", "less_opts": "Fewer options  ▴",
+        "water_today": "Water today", "cup_label": "Cup", "goal_label": "Daily goal",
+        "show_bar": "Show floating bar", "goal_done": "Water goal reached! 💧",
+        "reminders": "Reminders", "rem_water": "💧  Drink water", "rem_stretch": "🧘  Stretch",
+        "rem_start": "Start", "rem_restart": "Restart", "every": "every",
+        "active_title": "Active notes", "hide_bar": "Hide bar",
+        "tip_plus": "Add one cup", "tip_minus": "Remove one cup",
+        "tip_bar": "Drag to move. Double-click opens the panel.",
+        "sec_general": "General", "opt_sound": "🔊  Sounds", "opt_notif": "🔔  Windows notifications",
+        "sec_update": "Updates", "opt_update": "Update automatically on launch",
+        "opt_update_hint": "Downloads the new version from GitHub, installs it and reopens the app.",
+        "upd_check": "Check for updates now", "upd_idle": "Installed version:",
+        "upd_checking": "Checking for updates…", "upd_latest": "You already have the latest version:",
+        "upd_downloading": "Downloading version", "upd_installing": "Installing version",
+        "upd_error": "Couldn't update right now. Check your connection and try again.",
+        "upd_manual": "A new version is out. Get the installer from the page that opened:",
         "title": "New Note", "color_btn": "Pick color", "text_label": "Text:",
-        "size_label": "Size", "repeat_label": "Duration (min):",
-        "launch_btn": "＋  Launch Note", "water_btn": "💧  WATER",
+        "repeat_label": "Duration (min):",
+        "launch_btn": "＋  Launch Note", 
         "manage_label": "Active / Scheduled", "delete_btn": "Delete",
         "water_text": "DRINK WATER! 💧", "lang_label": "Language:",
-        "stretch_btn": "🧘  STRETCH", "stretch_text": "STRETCH! 🧘",
+        "stretch_text": "STRETCH! 🧘",
         "appearance_label": "Theme:", "empty_list": "No active notes yet.",
         "size_p": "Small", "size_m": "Medium", "size_g": "Large",
         "text_placeholder": "What can't you forget?",
@@ -309,15 +454,13 @@ LANGUAGES = {
         "tip_interval_e": "Interval in minutes between reminders",
         "tip_pause": "Freezes the movement of every ball",
         "tip_filter": "Show only notes from this category",
-        "tip_sound": "Turn sounds on/off",
-        "tip_notif": "Turn Windows notifications on/off",
         "tip_tutorial": "How to use Dodoit",
         "tip_done": "Mark as completed",
         "tip_snooze": "Hide for 5 minutes",
         "tip_edit": "Edit text, color, urgency and category",
         "tip_del": "Delete this note",
         "tip_clear": "Erases the whole completed history",
-        "tip_settings": "Settings: sync and display",
+        "tip_settings": "Settings: language, sounds, display, sync and updates",
         "tray_topmost": "Always on top", "tray_settings": "Settings",
         "settings_title": "Settings", "close_btn": "Close",
         "sec_display": "Display",
@@ -344,7 +487,7 @@ LANGUAGES = {
                         "Yes — merge them with this computer's notes\n"
                         "No — use only the notes in the cloud",
         "sync_error": "Couldn't use this folder:",
-        "tutorial_btn": "❓ Tutorial", "tutorial_title": "How to use Dodoit",
+        "tutorial_title": "How to use Dodoit",
         "tutorial_text": (
             "Welcome to Dodoit! 🟡\n\n"
             "▸ CREATE A NOTE\n"
@@ -361,13 +504,17 @@ LANGUAGES = {
             "“Every X min” brings the note back at the interval you type — perfect for "
             "repeating reminders. Daily or Weekly bring it back at the same time.\n\n"
             "▸ WATER AND STRETCH 💧🧘\n"
-            "Ready-made reminders. Type the interval in minutes next to each one. "
+            "In the Health tab, type the interval in minutes and start each reminder. "
             "The longer you take to close them, the faster they get!\n\n"
+            "▸ HOW MUCH YOU DRANK\n"
+            "✓ on the water ball adds one cup; ✕ dismisses it without adding. The floating bar "
+            "shows today's total: use + and − to adjust it and drag it anywhere. "
+            "It resets at midnight. Cup size and goal are in the Health tab.\n\n"
             "▸ PANEL\n"
-            "The 📋 tab shows active notes (with a filter and ⏸ to pause all movement). "
-            "The ✅ tab shows completed notes and your stats (today / 7 days / total).\n\n"
+            "The Notes tab shows active notes (with a filter and ⏸ to pause all movement). "
+            "The Done tab shows completed notes and your stats (today / 7 days / total).\n\n"
             "▸ SOUNDS AND NOTIFICATIONS 🔊🔔\n"
-            "Toggle them with the buttons next to the language selector.\n\n"
+            "Toggle them in Settings, where you also pick the language.\n\n"
             "▸ TRAY (Windows clock area)\n"
             "Closing the window minimizes it to the tray — the app keeps running. Double-click "
             "the icon to reopen, or right-click it to pause every ball without opening the panel.\n\n"
@@ -810,6 +957,10 @@ class PostItBall(tk.Toplevel):
 
     def complete(self):
         # Marca como concluída: vai pro histórico e explode; recorrentes voltam depois
+        if self.is_exploding:
+            return
+        if self.is_water and self.color.lower() == WATER_COLOR:
+            self.manager.drink(1)              # um copo a mais no total do dia
         self.manager.log_done(self)
         self.start_explosion(self._explode_dest())
 
@@ -822,6 +973,162 @@ class PostItBall(tk.Toplevel):
         self.destroy()
 
 
+# --- Barrinha flutuante com a água do dia ---
+class WaterBar(tk.Toplevel):
+    W, H = 246, 42            # tamanho em 100% de escala do Windows
+
+    def __init__(self, manager):
+        super().__init__(manager.root)
+        self.manager = manager
+        self.withdraw()
+        self.overrideredirect(True)
+        self.attributes("-transparentcolor", KEY_COLOR)
+        try: k = ctk.ScalingTracker.get_window_dpi_scaling(manager.root)
+        except Exception: k = 1.0
+        self.w, self.h = int(self.W * k), int(self.H * k)
+        self.canvas = tk.Canvas(self, width=self.w, height=self.h, bg=KEY_COLOR,
+                                highlightthickness=0, cursor="hand2")
+        self.canvas.pack()
+        self.item = self.canvas.create_image(0, 0, anchor="nw")
+        self.zone = None      # "minus", "plus" ou None (corpo da barra)
+        self._drag = None
+        self._pos = None      # última posição durante o arraste
+
+        x, y = manager.cfg.get("bar_x"), manager.cfg.get("bar_y")
+        if not isinstance(x, int) or not isinstance(y, int) \
+                or not point_on_screen(x + self.w // 2, y + self.h // 2):
+            x = self.winfo_screenwidth() - self.w - 24
+            y = self.winfo_screenheight() - self.h - int(72 * k)
+        self.geometry(f"{self.w}x{self.h}+{x}+{y}")
+
+        c = self.canvas
+        c.bind("<Motion>", self._on_motion)
+        c.bind("<Leave>", lambda e: self._set_zone(None))
+        c.bind("<ButtonPress-1>", self._on_press)
+        c.bind("<B1-Motion>", self._on_drag)
+        c.bind("<ButtonRelease-1>", self._on_release)
+        c.bind("<Double-Button-1>", self._on_double)
+        c.bind("<Button-3>", self._on_menu)
+        Tooltip(c, self._tip)
+        self.redraw()
+        self.sync_visibility()
+
+    def _text(self, key):
+        return LANGUAGES[self.manager.lang_var.get()][key]
+
+    def _tip(self):
+        if self._drag: return ""
+        return self._text({"minus": "tip_minus", "plus": "tip_plus"}.get(self.zone, "tip_bar"))
+
+    def _zone_at(self, x):
+        if x >= self.w - self.h: return "plus"
+        if x >= self.w - 2 * self.h: return "minus"
+        return None
+
+    def _set_zone(self, zone):
+        if zone != self.zone:
+            self.zone = zone
+            self.redraw()
+
+    def _on_motion(self, e):
+        self._set_zone(self._zone_at(e.x))
+
+    def _on_press(self, e):
+        zone = self._zone_at(e.x)
+        if zone:
+            self.manager.drink(1 if zone == "plus" else -1)
+        else:
+            self._drag = (e.x_root - self.winfo_x(), e.y_root - self.winfo_y())
+
+    def _on_drag(self, e):
+        if self._drag:
+            self._pos = (e.x_root - self._drag[0], e.y_root - self._drag[1])
+            self.geometry("+%d+%d" % self._pos)
+
+    def _on_release(self, e):
+        if self._drag:
+            self._drag = None
+            if self._pos:
+                self.manager.cfg["bar_x"], self.manager.cfg["bar_y"] = self._pos
+                self._pos = None
+                self.manager.save_config()
+
+    def _on_double(self, e):
+        if self._zone_at(e.x):
+            self._on_press(e)          # cliques rápidos no + ou no − contam todos
+        else:
+            self._drag = None
+            self.manager.open_panel("health")
+
+    def _on_menu(self, e):
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label=self._text("tray_open"), command=lambda: self.manager.open_panel("health"))
+        m.add_command(label=self._text("hide_bar"), command=lambda: self.manager.set_show_bar(False))
+        try: m.tk_popup(e.x_root, e.y_root)
+        finally: m.grab_release()
+
+    def sync_visibility(self):
+        if self.manager.cfg["show_bar"] and not self.manager.balls_hidden:
+            self.deiconify()
+            self.after(60, self.apply_prefs)
+        else:
+            self.withdraw()
+
+    def apply_prefs(self):
+        try:
+            self.attributes("-topmost", bool(self.manager.topmost))
+            set_capture_excluded(self, self.manager.hide_in_capture)
+        except Exception:
+            pass
+
+    def keep_on_top(self):
+        if self.manager.topmost and self.winfo_viewable():
+            self.lift()
+
+    def redraw(self):
+        # Desenha em 3x e reduz: bordas e textos lisos
+        k = 3
+        w, h = self.w * k, self.h * k
+        drunk, goal = self.manager.water_total(), self.manager.water_goal
+        done = drunk >= goal
+        box = [k, k, w - k - 1, h - k - 1]
+        shape = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(shape).rounded_rectangle(box, radius=h // 2, fill=255)
+
+        body = Image.new("RGB", (w, h), "#122033")
+        d = ImageDraw.Draw(body)
+        d.rectangle([0, 0, int(w * min(1.0, drunk / goal)), h], fill="#15803d" if done else "#0369a1")
+        # gota
+        cx, cy, r = int(h * 0.52), int(h * 0.57), int(h * 0.17)
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="#7dd3fc")
+        d.polygon([(cx, cy - int(r * 2.1)), (cx - int(r * 0.88), cy - int(r * 0.45)),
+                   (cx + int(r * 0.88), cy - int(r * 0.45))], fill="#7dd3fc")
+        d.text((int(h * 0.88), h // 2), self.manager.water_text(), font=self._font(int(h * 0.38)),
+               fill="#ffffff", anchor="lm")
+        # botões − e +
+        for zone, x in (("minus", w - int(h * 1.42)), ("plus", w - int(h * 0.52))):
+            rr = int(h * 0.33)
+            d.ellipse([x - rr, h // 2 - rr, x + rr, h // 2 + rr],
+                      fill="#38bdf8" if self.zone == zone else "#28415f")
+            a, t = int(h * 0.14), max(k, int(h * 0.028))
+            d.rectangle([x - a, h // 2 - t, x + a, h // 2 + t], fill="#ffffff")
+            if zone == "plus":
+                d.rectangle([x - t, h // 2 - a, x + t, h // 2 + a], fill="#ffffff")
+        d.rounded_rectangle(box, radius=h // 2, outline="#4ade80" if done else "#38bdf8", width=k + 1)
+
+        body = body.resize((self.w, self.h), Image.LANCZOS)
+        mask = shape.resize((self.w, self.h), Image.LANCZOS).point(lambda a: 255 if a >= 128 else 0)
+        img = Image.new("RGB", (self.w, self.h), KEY_RGB)
+        img.paste(body, (0, 0), mask)
+        self._photo = ImageTk.PhotoImage(img, master=self)
+        self.canvas.itemconfig(self.item, image=self._photo)
+
+    @staticmethod
+    def _font(size):
+        try: return ImageFont.truetype("segoeuib.ttf", size)
+        except OSError: return ImageFont.load_default(size)
+
+
 # --- Painel de controle (novo visual em CustomTkinter) ---
 class AppManager:
     def __init__(self):
@@ -829,8 +1136,9 @@ class AppManager:
         ensure_autostart()
         self.root = ctk.CTk()
         self.root.title(WINDOW_TITLE)
-        self.root.geometry("400x880")
-        self.root.minsize(380, 720)
+        self.root.geometry("430x700")
+        self.root.minsize(410, 560)
+        self.root.configure(fg_color=BG)
         try:
             self.root.iconbitmap(resource_path("icone.ico"))
         except: pass
@@ -839,6 +1147,13 @@ class AppManager:
         self.history = []
         self.deleted = {}          # id -> quando foi apagada (propaga exclusões na sincronização)
         self.hist_cleared = 0      # histórico limpo até este instante
+        # Água: cada copo é um registro próprio, então dois computadores somam sem conflito
+        self.water = []            # [{"id", "t", "ml"}]; ml negativo = correção
+        self.water_cup, self.water_goal, self.water_cfg_at = 250, 2000, 0
+        self.water_bar = None
+        self._water_day = day_start()
+        self._upd = ("idle", "")   # estado mostrado nas configurações
+        self._upd_busy = False
         self.all_paused = False
         self.balls_hidden = False  # escondidas automaticamente (tela cheia)
         self._applying = False     # aplicando dados de fora: não registra exclusão nem salva
@@ -849,6 +1164,8 @@ class AppManager:
         self.topmost = self.cfg["topmost"]
         self.hide_in_capture = self.cfg["hide_capture"]
         self.hide_fullscreen = self.cfg["hide_fullscreen"]
+        self.sound_on = bool(self.cfg["sound"])
+        self.notif_on = bool(self.cfg["notif"])
         ctk.set_appearance_mode(str(self.cfg["theme"]).lower())
         self.lang_var = tk.StringVar(value=self.cfg["lang"])
         self.root.protocol('WM_DELETE_WINDOW', self.root.withdraw)
@@ -864,181 +1181,403 @@ class AppManager:
         self._build_ui()
         self._build_tooltips()
         self.load_data()
+        self.water_bar = WaterBar(self)
         self.update_ui()
         threading.Thread(target=self.create_tray, daemon=True).start()
         threading.Thread(target=self._sync_worker, daemon=True).start()
         self.root.after(1500, self._fullscreen_tick)
+        if self.cfg["auto_update"] and is_installed():
+            self.root.after(4000, lambda: self.check_update(manual=False))
         self.root.mainloop()
 
+    def _card(self, parent, **pack):
+        card = ctk.CTkFrame(parent, corner_radius=16, fg_color=CARD, border_width=1, border_color=LINE)
+        card.pack(**{"fill": "x", "pady": (0, 12), **pack})
+        return card
+
     def _build_ui(self):
+        font = lambda size, bold=False: ctk.CTkFont(size=size, weight="bold" if bold else "normal")
+        ghost = dict(fg_color="transparent", border_width=1, border_color=LINE,
+                     text_color=TEXT, hover_color=SOFT_HOVER)
+        field = dict(fg_color=FIELD, border_color=LINE, border_width=1, corner_radius=10)
+        menu = dict(fg_color=FIELD, button_color=FIELD, button_hover_color=SOFT_HOVER, text_color=TEXT)
+        caption = dict(font=font(12), text_color=MUTED, anchor="w")
+
         # Cabeçalho
         header = ctk.CTkFrame(self.root, fg_color="transparent")
-        header.pack(fill="x", padx=20, pady=(18, 6))
-        ctk.CTkLabel(header, text="🟡  Dodoit", font=ctk.CTkFont(size=26, weight="bold")).pack(side="left")
+        header.pack(fill="x", padx=20, pady=(16, 10))
+        try:
+            ico = Image.open(resource_path("icone.ico")).convert("RGBA").resize((120, 120), Image.LANCZOS)
+            mask = Image.new("L", ico.size, 0)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, 119, 119], radius=30, fill=255)
+            ico.putalpha(mask)
+            self._logo = ctk.CTkImage(ico, size=(30, 30))
+            ctk.CTkLabel(header, text="", image=self._logo).pack(side="left", padx=(0, 10))
+        except Exception:
+            pass
+        ctk.CTkLabel(header, text="Dodoit", font=font(24, True), text_color=TEXT).pack(side="left")
+        self.set_btn = ctk.CTkButton(header, text="⚙", width=36, height=34, corner_radius=10,
+                                     font=font(16), command=self.show_settings, **ghost)
+        self.set_btn.pack(side="right")
+        self.tut_btn = ctk.CTkButton(header, text="?", width=36, height=34, corner_radius=10,
+                                     font=font(15, True), command=self.show_tutorial, **ghost)
+        self.tut_btn.pack(side="right", padx=(0, 8))
 
-        top_right = ctk.CTkFrame(header, fg_color="transparent")
-        top_right.pack(side="right")
-        self.tut_btn = ctk.CTkButton(top_right, text="", width=90, height=28, corner_radius=8,
-                                     font=ctk.CTkFont(size=12),
-                                     fg_color="transparent", border_width=1,
-                                     text_color=("gray10", "gray90"), command=self.show_tutorial)
-        self.tut_btn.pack(side="left", padx=(0, 8))
-        # Tema, exibição e sincronização ficam juntos nas configurações
-        self.set_btn = ctk.CTkButton(top_right, text="⚙", width=36, height=28, corner_radius=8,
-                                     font=ctk.CTkFont(size=15),
-                                     fg_color="transparent", border_width=1,
-                                     text_color=("gray10", "gray90"), command=self.show_settings)
-        self.set_btn.pack(side="left")
+        # Navegação: Notas / Saúde / Concluídas
+        self.nav = ctk.CTkSegmentedButton(self.root, values=["1", "2", "3"], height=38, corner_radius=12,
+                                          font=font(13, True), fg_color=CARD, unselected_color=CARD,
+                                          unselected_hover_color=SOFT_HOVER, selected_color=ACCENT,
+                                          selected_hover_color=ACCENT_HOVER, text_color=TEXT,
+                                          command=self._on_nav)
+        self.nav.pack(fill="x", padx=20, pady=(0, 12))
 
-        # Card do formulário
-        card = ctk.CTkFrame(self.root, corner_radius=16)
-        card.pack(fill="x", padx=20, pady=10)
+        # Rodapé (link pro site do estúdio)
+        footer = ctk.CTkLabel(self.root, text="By Studio Guerra", font=ctk.CTkFont(size=11, underline=True),
+                              text_color=MUTED, cursor="hand2")
+        footer.pack(side="bottom", pady=(0, 8))
+        footer.bind("<Button-1>", lambda e: webbrowser.open("https://guerra3d.com"))
 
-        self.t_l = ctk.CTkLabel(card, text="", font=ctk.CTkFont(size=15, weight="bold"))
-        self.t_l.pack(anchor="w", padx=18, pady=(12, 6))
+        self.pages = {k: ctk.CTkFrame(self.root, fg_color="transparent") for k in self.PAGES}
+        self.page = "notes"
+        self._build_notes_page(self.pages["notes"], font, ghost, field, menu, caption)
+        self._build_health_page(self.pages["health"], font, ghost, field, menu, caption)
+        self._build_done_page(self.pages["done"], font, ghost)
+        self.show_page("notes")
 
-        # Texto
-        self.entry = ctk.CTkEntry(card, height=36, corner_radius=10)
-        self.entry.pack(fill="x", padx=18, pady=(0, 8))
+    PAGES = ("notes", "health", "done")
 
-        # Cor
+    def _build_notes_page(self, page, font, ghost, field, menu, caption):
+        card = self._card(page)
+        self.t_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
+        self.t_l.pack(anchor="w", padx=16, pady=(12, 6))
+        self.entry = ctk.CTkEntry(card, height=40, font=font(13), **field)
+        self.entry.pack(fill="x", padx=16, pady=(0, 10))
+        self.entry.bind("<Return>", lambda e: self.add_note())
+
+        # Cores prontas + cor livre
         color_row = ctk.CTkFrame(card, fg_color="transparent")
-        color_row.pack(fill="x", padx=18, pady=(0, 8))
-        self.color_swatch = ctk.CTkFrame(color_row, width=36, height=36, corner_radius=10,
-                                         fg_color=self.selected_color)
-        self.color_swatch.pack(side="left")
-        self.color_swatch.pack_propagate(False)
-        self.c_btn = ctk.CTkButton(color_row, text="", corner_radius=10, height=36,
-                                   command=self.pick_color, fg_color="transparent",
-                                   border_width=1, text_color=("gray10", "gray90"))
-        self.c_btn.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        color_row.pack(fill="x", padx=16, pady=(0, 10))
+        self.swatches = {}
+        for c in PALETTE:
+            b = ctk.CTkButton(color_row, text="", width=28, height=28, corner_radius=14, fg_color=c,
+                              hover_color=c, border_color=TEXT, border_width=0,
+                              command=lambda c=c: self._set_color(c))
+            b.pack(side="left", padx=(0, 7))
+            self.swatches[c] = b
+        self.c_btn = ctk.CTkButton(color_row, text="", height=28, width=60, corner_radius=14, font=font(12),
+                                   command=self.pick_color, **ghost)
+        self.c_btn.pack(side="left", fill="x", expand=True)
 
-        # Tamanho (segmented)
-        self.sz_l = ctk.CTkLabel(card, text="", font=ctk.CTkFont(size=12), anchor="w")
-        self.sz_l.pack(anchor="w", padx=18)
-        self.size_seg = ctk.CTkSegmentedButton(card, values=["P", "M", "G"], command=self._on_size)
-        self.size_seg.set("P")
-        self.size_seg.pack(fill="x", padx=18, pady=(4, 8))
+        self._size_idx = 0
+        self.size_seg = ctk.CTkSegmentedButton(card, values=["P", "M", "G"], height=32, corner_radius=10,
+                                               fg_color=FIELD, unselected_color=FIELD, text_color=TEXT,
+                                               unselected_hover_color=SOFT_HOVER, selected_color=ACCENT,
+                                               selected_hover_color=ACCENT_HOVER, command=self._on_size)
+        self.size_seg.pack(fill="x", padx=16, pady=(0, 6))
 
-        # Duração
-        self.d_l = ctk.CTkLabel(card, text="", font=ctk.CTkFont(size=12), anchor="w")
-        self.d_l.pack(anchor="w", padx=18)
-        d_row = ctk.CTkFrame(card, fg_color="transparent")
-        d_row.pack(fill="x", padx=18, pady=(4, 10))
-        self.d_e = ctk.CTkEntry(d_row, width=90, height=34, corner_radius=10, justify="center")
+        # Opções avançadas, recolhidas por padrão
+        self.more_btn = ctk.CTkButton(card, text="", height=28, corner_radius=8, font=font(12),
+                                      fg_color="transparent", hover_color=SOFT_HOVER, text_color=MUTED,
+                                      command=self._toggle_more)
+        self.more_btn.pack(fill="x", padx=16, pady=(0, 6))
+        self.more = ctk.CTkFrame(card, fg_color="transparent")
+        self.d_l = ctk.CTkLabel(self.more, text="", **caption)
+        self.d_l.pack(anchor="w")
+        d_row = ctk.CTkFrame(self.more, fg_color="transparent")
+        d_row.pack(fill="x", pady=(2, 8))
+        self.d_e = ctk.CTkEntry(d_row, width=72, height=34, justify="center", **field)
         self.d_e.insert(0, "0")
         self.d_e.pack(side="left")
         self._rec_idx = 0
-        self.rec_menu = ctk.CTkOptionMenu(d_row, values=["—"], height=34,
-                                          font=ctk.CTkFont(size=12), command=self._on_rec)
+        self.rec_menu = ctk.CTkOptionMenu(d_row, values=["—"], height=34, corner_radius=10, font=font(12),
+                                          command=self._on_rec, **menu)
         self.rec_menu.pack(side="left", fill="x", expand=True, padx=(10, 0))
         # aparece só quando a recorrência é "a cada X min"
-        self.rec_e = ctk.CTkEntry(d_row, width=58, height=34, corner_radius=10, justify="center")
+        self.rec_e = ctk.CTkEntry(d_row, width=58, height=34, justify="center", **field)
         self.rec_e.insert(0, "30")
-
-        # Urgente + categoria
-        self.cat_l = ctk.CTkLabel(card, text="", font=ctk.CTkFont(size=12), anchor="w")
-        self.cat_l.pack(anchor="w", padx=18)
-        pc_row = ctk.CTkFrame(card, fg_color="transparent")
-        pc_row.pack(fill="x", padx=18, pady=(4, 10))
-        self.cat_cb = ctk.CTkComboBox(pc_row, values=[""], height=34, corner_radius=10)
+        self.cat_l = ctk.CTkLabel(self.more, text="", **caption)
+        self.cat_l.pack(anchor="w")
+        pc_row = ctk.CTkFrame(self.more, fg_color="transparent")
+        pc_row.pack(fill="x", pady=(2, 10))
+        self.cat_cb = ctk.CTkComboBox(pc_row, values=[""], height=34, button_color=LINE, **field)
         self.cat_cb.set("")
         self.cat_cb.pack(side="left", fill="x", expand=True)
-        self.urgent_sw = ctk.CTkSwitch(pc_row, text="", progress_color="#ef4444")
+        self.urgent_sw = ctk.CTkSwitch(pc_row, text="", progress_color="#ef4444", text_color=TEXT)
         self.urgent_sw.pack(side="left", padx=(12, 0))
 
-        # Botões
-        self.ln_b = ctk.CTkButton(card, text="", height=38, corner_radius=12,
-                                  font=ctk.CTkFont(size=13, weight="bold"),
+        self.ln_b = ctk.CTkButton(card, text="", height=42, corner_radius=12, font=font(14, True),
                                   fg_color=ACCENT, hover_color=ACCENT_HOVER, command=self.add_note)
-        self.ln_b.pack(fill="x", padx=18, pady=(0, 8))
+        self.ln_b.pack(fill="x", padx=16, pady=(0, 14))
 
-        wt_row = ctk.CTkFrame(card, fg_color="transparent")
-        wt_row.pack(fill="x", padx=18, pady=(0, 8))
-        self.wt_b = ctk.CTkButton(wt_row, text="", height=36, corner_radius=12,
-                                  font=ctk.CTkFont(size=12, weight="bold"),
-                                  fg_color=WATER_COLOR, hover_color=WATER_HOVER, command=self.add_water)
-        self.wt_b.pack(side="left", fill="x", expand=True)
-        self.wt_e = ctk.CTkEntry(wt_row, width=56, height=36, corner_radius=10, justify="center")
-        self.wt_e.insert(0, "30")
-        self.wt_e.pack(side="left", padx=(8, 4))
-        ctk.CTkLabel(wt_row, text="min", font=ctk.CTkFont(size=12)).pack(side="left")
-
-        # Alongar (intervalo definido pelo usuário)
-        st_row = ctk.CTkFrame(card, fg_color="transparent")
-        st_row.pack(fill="x", padx=18, pady=(0, 16))
-        self.st_b = ctk.CTkButton(st_row, text="", height=36, corner_radius=12,
-                                  font=ctk.CTkFont(size=12, weight="bold"),
-                                  fg_color=STRETCH_COLOR, hover_color=STRETCH_HOVER, command=self.add_stretch)
-        self.st_b.pack(side="left", fill="x", expand=True)
-        self.st_e = ctk.CTkEntry(st_row, width=56, height=36, corner_radius=10, justify="center")
-        self.st_e.insert(0, "60")
-        self.st_e.pack(side="left", padx=(8, 4))
-        ctk.CTkLabel(st_row, text="min", font=ctk.CTkFont(size=12)).pack(side="left")
-        st_row.pack_configure(pady=(0, 12))
-
-        # Idioma + som + notificações
-        lang_row = ctk.CTkFrame(self.root, fg_color="transparent")
-        lang_row.pack(fill="x", padx=20)
-        self.l_l = ctk.CTkLabel(lang_row, text="", font=ctk.CTkFont(size=12))
-        self.l_l.pack(side="left")
-        self.l_m = ctk.CTkOptionMenu(lang_row, values=list(LANGUAGES.keys()), width=110,
-                                     variable=self.lang_var, command=self._on_lang)
-        self.l_m.pack(side="left", padx=8)
-        self.notif_sw = ctk.CTkSwitch(lang_row, text="🔔", width=64, command=self.save_config)
-        if self.cfg["notif"]: self.notif_sw.select()
-        self.notif_sw.pack(side="right")
-        self.sound_sw = ctk.CTkSwitch(lang_row, text="🔊", width=64, command=self.save_config)
-        if self.cfg["sound"]: self.sound_sw.select()
-        self.sound_sw.pack(side="right", padx=(0, 4))
-
-        # Rodapé (link pro site do estúdio)
-        footer = ctk.CTkLabel(self.root, text="By Studio Guerra",
-                              font=ctk.CTkFont(size=11, underline=True),
-                              text_color=("gray40", "gray60"), cursor="hand2")
-        footer.pack(side="bottom", pady=(2, 10))
-        footer.bind("<Button-1>", lambda e: webbrowser.open("https://guerra3d.com"))
-
-        # Abas: 📋 ativas / ✅ concluídas
-        self.tabs = ctk.CTkTabview(self.root, corner_radius=14)
-        self.tabs.pack(fill="both", expand=True, padx=20, pady=(8, 4))
-        tab_a = self.tabs.add("📋")
-        tab_d = self.tabs.add("✅")
-
-        m_row = ctk.CTkFrame(tab_a, fg_color="transparent")
-        m_row.pack(fill="x", pady=(2, 4))
-        self.pause_btn = ctk.CTkButton(m_row, text="⏸", width=40, height=28, corner_radius=8,
-                                       font=ctk.CTkFont(size=13),
-                                       fg_color="transparent", border_width=1,
-                                       text_color=("gray10", "gray90"), command=self.toggle_pause)
+        # Lista de ativas
+        m_row = ctk.CTkFrame(page, fg_color="transparent")
+        m_row.pack(fill="x", pady=(0, 4))
+        self.act_l = ctk.CTkLabel(m_row, text="", font=font(14, True), text_color=TEXT)
+        self.act_l.pack(side="left", padx=(4, 0))
+        self.pause_btn = ctk.CTkButton(m_row, text="⏸", width=36, height=30, corner_radius=8,
+                                       font=font(13), command=self.toggle_pause, **ghost)
         self.pause_btn.pack(side="right")
-        self.filter_menu = ctk.CTkOptionMenu(m_row, values=["—"], width=130, height=28,
-                                             font=ctk.CTkFont(size=11),
-                                             command=lambda v: self.update_list())
-        self.filter_menu.pack(side="left")
-        self.list_frame = ctk.CTkScrollableFrame(tab_a, fg_color="transparent")
+        self.filter_menu = ctk.CTkOptionMenu(m_row, values=["—"], width=120, height=30, corner_radius=8,
+                                             font=font(12), command=lambda v: self.update_list(),
+                                             **{**menu, "fg_color": CARD, "button_color": CARD})
+        self.filter_menu.pack(side="right", padx=(0, 8))
+        self.list_frame = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.list_frame.pack(fill="both", expand=True)
 
-        # Concluídas: estatísticas + histórico
-        stats_row = ctk.CTkFrame(tab_d, fg_color="transparent")
-        stats_row.pack(fill="x", pady=(2, 6))
+    def _build_health_page(self, page, font, ghost, field, menu, caption):
+        # Água do dia
+        card = self._card(page)
+        self.wd_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
+        self.wd_l.pack(anchor="w", padx=16, pady=(12, 0))
+        big = ctk.CTkFrame(card, fg_color="transparent")
+        big.pack(fill="x", padx=16, pady=(2, 6))
+        self.wd_total = ctk.CTkLabel(big, text="", font=font(30, True), text_color=("#0369a1", "#38bdf8"))
+        self.wd_total.pack(side="left")
+        self.wd_pct = ctk.CTkLabel(big, text="", font=font(16, True), text_color=MUTED)
+        self.wd_pct.pack(side="right")
+        self.wd_prog = ctk.CTkProgressBar(card, height=12, corner_radius=6, fg_color=FIELD,
+                                          progress_color=WATER_COLOR)
+        self.wd_prog.pack(fill="x", padx=16, pady=(0, 12))
+        b_row = ctk.CTkFrame(card, fg_color="transparent")
+        b_row.pack(fill="x", padx=16, pady=(0, 12))
+        self.minus_btn = ctk.CTkButton(b_row, text="−", width=52, height=42, corner_radius=12,
+                                       font=font(18, True), command=lambda: self.drink(-1), **ghost)
+        self.minus_btn.pack(side="left", padx=(0, 8))
+        self.plus_btn = ctk.CTkButton(b_row, text="", height=42, corner_radius=12, font=font(14, True),
+                                      fg_color=WATER_HOVER, hover_color="#0369a1",
+                                      command=lambda: self.drink(1))
+        self.plus_btn.pack(side="left", fill="x", expand=True)
+
+        opt = ctk.CTkFrame(card, fg_color="transparent")
+        opt.pack(fill="x", padx=16, pady=(0, 10))
+        opt.grid_columnconfigure((0, 1), weight=1, uniform="w")
+        self.cup_l = ctk.CTkLabel(opt, text="", **caption)
+        self.cup_l.grid(row=0, column=0, sticky="w")
+        self.goal_l = ctk.CTkLabel(opt, text="", **caption)
+        self.goal_l.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        self.cup_menu = ctk.CTkOptionMenu(opt, values=["—"], height=34, corner_radius=10,
+                                          command=lambda v: self._on_water_cfg(), **menu)
+        self.cup_menu.grid(row=1, column=0, sticky="ew")
+        self.goal_menu = ctk.CTkOptionMenu(opt, values=["—"], height=34, corner_radius=10,
+                                           command=lambda v: self._on_water_cfg(), **menu)
+        self.goal_menu.grid(row=1, column=1, sticky="ew", padx=(10, 0))
+        self.bar_sw = ctk.CTkSwitch(card, text="", font=font(13), text_color=TEXT,
+                                    command=lambda: self.set_show_bar(self.bar_sw.get() == 1))
+        if self.cfg["show_bar"]: self.bar_sw.select()
+        self.bar_sw.pack(anchor="w", padx=16, pady=(4, 14))
+
+        # Lembretes
+        card = self._card(page)
+        self.rem_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
+        self.rem_l.pack(anchor="w", padx=16, pady=(12, 4))
+        self.every_ls = []
+
+        def reminder(minutes, color, hover, command, bottom):
+            row = ctk.CTkFrame(card, fg_color="transparent")
+            row.pack(fill="x", padx=16, pady=(4, bottom))
+            name = ctk.CTkLabel(row, text="", font=font(13), text_color=TEXT, anchor="w")
+            name.pack(side="left", fill="x", expand=True)
+            btn = ctk.CTkButton(row, text="", width=84, height=34, corner_radius=10, font=font(12, True),
+                                fg_color=color, hover_color=hover, command=command)
+            btn.pack(side="right")
+            ctk.CTkLabel(row, text="min", font=font(12), text_color=MUTED).pack(side="right", padx=(4, 10))
+            e = ctk.CTkEntry(row, width=50, height=34, justify="center", **field)
+            e.insert(0, minutes)
+            e.pack(side="right")
+            every = ctk.CTkLabel(row, text="", font=font(12), text_color=MUTED)
+            every.pack(side="right", padx=(0, 6))
+            self.every_ls.append(every)
+            return name, btn, e
+
+        self.wt_n, self.wt_b, self.wt_e = reminder("30", WATER_HOVER, "#0369a1", self.add_water, 4)
+        self.st_n, self.st_b, self.st_e = reminder("60", "#15803d", "#166534", self.add_stretch, 14)
+
+    def _build_done_page(self, page, font, ghost):
+        stats_row = ctk.CTkFrame(page, fg_color="transparent")
+        stats_row.pack(fill="x", pady=(0, 10))
         self.stat_vals, self.stat_caps = [], []
         for i in range(3):
-            box = ctk.CTkFrame(stats_row, corner_radius=10)
-            box.pack(side="left", fill="x", expand=True, padx=(0 if i == 0 else 6, 0))
-            v = ctk.CTkLabel(box, text="0", font=ctk.CTkFont(size=18, weight="bold"))
-            v.pack(pady=(6, 0))
-            cp = ctk.CTkLabel(box, text="", font=ctk.CTkFont(size=10), text_color="gray")
-            cp.pack(pady=(0, 6))
+            box = ctk.CTkFrame(stats_row, corner_radius=14, fg_color=CARD, border_width=1, border_color=LINE)
+            box.pack(side="left", fill="x", expand=True, padx=(0 if i == 0 else 8, 0))
+            v = ctk.CTkLabel(box, text="0", font=font(22, True), text_color=TEXT)
+            v.pack(pady=(10, 0))
+            cp = ctk.CTkLabel(box, text="", font=font(11), text_color=MUTED)
+            cp.pack(pady=(0, 8))
             self.stat_vals.append(v)
             self.stat_caps.append(cp)
-        self.hist_frame = ctk.CTkScrollableFrame(tab_d, fg_color="transparent")
+        self.clear_btn = ctk.CTkButton(page, text="", height=34, corner_radius=10, font=font(12),
+                                       command=self.clear_history, **ghost)
+        self.clear_btn.pack(side="bottom", fill="x", pady=(8, 8))
+        self.hist_frame = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.hist_frame.pack(fill="both", expand=True)
-        self.clear_btn = ctk.CTkButton(tab_d, text="", height=30, corner_radius=8,
-                                       font=ctk.CTkFont(size=11),
-                                       fg_color="transparent", border_width=1,
-                                       text_color=("gray10", "gray90"), command=self.clear_history)
-        self.clear_btn.pack(fill="x", pady=(6, 2))
+
+    def show_page(self, key):
+        self.page = key
+        for k, frame in self.pages.items():
+            if k != key: frame.pack_forget()
+        self.pages[key].pack(fill="both", expand=True, padx=20)
+        self.nav.set(self.nav.cget("values")[self.PAGES.index(key)])
+
+    def _on_nav(self, value):
+        self.show_page(self.PAGES[list(self.nav.cget("values")).index(value)])
+
+    def open_panel(self, page=None):
+        if page: self.show_page(page)
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def _toggle_more(self):
+        if self.more.winfo_manager():
+            self.more.pack_forget()
+        else:
+            self.more.pack(fill="x", padx=16, before=self.ln_b)
+        self._more_label()
+
+    def _more_label(self):
+        l = LANGUAGES[self.lang_var.get()]
+        self.more_btn.configure(text=l["less_opts" if self.more.winfo_manager() else "more_opts"])
+
+    def _set_color(self, c):
+        self.selected_color = c
+        for k, b in self.swatches.items():
+            b.configure(border_width=3 if k == c else 0)
+        custom = c not in self.swatches
+        self.c_btn.configure(border_color=c if custom else LINE, border_width=3 if custom else 1)
+
+    # --- água do dia ---
+    def water_total(self):
+        start = day_start()
+        return max(0, sum(w["ml"] for w in self.water if w["t"] >= start))
+
+    def _litres(self, ml):
+        txt = f"{ml / 1000:.2f}"
+        if txt.endswith("0"): txt = txt[:-1]
+        return txt.replace(".", ",") if self.lang_var.get() == "pt-BR" else txt
+
+    def water_text(self):
+        return f"{self._litres(self.water_total())} / {self._litres(self.water_goal)} L"
+
+    def drink(self, cups):
+        # Soma (+1) ou desfaz (−1) um copo; nunca deixa o total do dia negativo
+        before = self.water_total()
+        ml = max(-before, cups * self.water_cup)
+        if not ml:
+            return
+        self.water.append({"id": uuid.uuid4().hex, "t": time.time(), "ml": ml})
+        self._prune_water()
+        self.save_data()
+        self.update_water()
+        if before < self.water_goal <= before + ml:
+            self.alert(LANGUAGES[self.lang_var.get()]["goal_done"])
+
+    def _prune_water(self):
+        limit = day_start() - WATER_KEEP_DAYS * 86400
+        self.water = [w for w in self.water if w["t"] >= limit]
+
+    @staticmethod
+    def _clean_water(items):
+        # Ignora registros malformados vindos do disco ou da nuvem
+        return [{"id": str(w["id"]), "t": w["t"], "ml": w["ml"]} for w in (items or [])
+                if isinstance(w, dict) and w.get("id")
+                and isinstance(w.get("t"), (int, float)) and isinstance(w.get("ml"), (int, float))]
+
+    def _apply_water_cfg(self, c):
+        # Copo e meta: vale a alteração mais recente entre os computadores
+        try:
+            if c and c["at"] > self.water_cfg_at and c["cup"] > 0 and c["goal"] > 0:
+                self.water_cup, self.water_goal, self.water_cfg_at = int(c["cup"]), int(c["goal"]), c["at"]
+        except (KeyError, TypeError, ValueError):
+            pass
+
+    def _on_water_cfg(self):
+        self.water_cup = CUP_CHOICES[list(self.cup_menu.cget("values")).index(self.cup_menu.get())]
+        self.water_goal = GOAL_CHOICES[list(self.goal_menu.cget("values")).index(self.goal_menu.get())]
+        self.water_cfg_at = time.time()
+        self.save_data()
+        self.update_water()
+
+    def update_water(self):
+        total = self.water_total()
+        self.wd_total.configure(text=self.water_text())
+        self.wd_pct.configure(text=f"{int(100 * total / self.water_goal)}%")
+        self.wd_prog.set(min(1.0, total / self.water_goal))
+        self.wd_prog.configure(progress_color=STRETCH_COLOR if total >= self.water_goal else WATER_COLOR)
+        self.plus_btn.configure(text=f"+ {self.water_cup} ml")
+        self.cup_menu.configure(values=[f"{c} ml" for c in CUP_CHOICES])
+        self.cup_menu.set(f"{self.water_cup} ml")
+        self.goal_menu.configure(values=[f"{self._litres(g)} L" for g in GOAL_CHOICES])
+        self.goal_menu.set(f"{self._litres(self.water_goal)} L")
+        if self.water_bar:
+            self.water_bar.redraw()
+
+    def set_show_bar(self, value):
+        self.cfg["show_bar"] = bool(value)
+        (self.bar_sw.select if value else self.bar_sw.deselect)()
+        self.water_bar.sync_visibility()
+        self.save_config()
+
+    # --- atualização automática ---
+    def check_update(self, manual=True, attempt=0):
+        if self._upd_busy:
+            return
+        self._upd_busy = True
+        self._upd = ("upd_checking", "")
+
+        def work():
+            try:
+                clean_old_updates()
+                info = find_update()
+                if not info:
+                    result = ("upd_latest", APP_VERSION, None)
+                elif not is_installed():
+                    result = ("upd_manual", info["version"], None)
+                elif not manual and self._tried_recently(info["version"]):
+                    result = ("idle", "", None)
+                else:
+                    self._upd = ("upd_downloading", info["version"])
+                    result = ("upd_installing", info["version"], download_update(info))
+            except Exception:
+                result = ("upd_error", "", None)
+            self.root.after(0, lambda: self._update_result(result, manual, attempt))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _tried_recently(self, version):
+        # Se a instalação falhar, não fica tentando (e reabrindo o app) a cada abertura
+        t = self.cfg.get("update_tried") or {}
+        return t.get("version") == version and time.time() - t.get("at", 0) < 86400
+
+    def _update_result(self, result, manual, attempt):
+        state, version, path = result
+        self._upd = (state, version)
+        if path:
+            self._install_when_idle(path, version)      # continua ocupado até fechar
+            return
+        self._upd_busy = False
+        if state == "upd_manual" and manual:
+            webbrowser.open(UPDATE_PAGE)
+        elif state == "upd_error" and not manual and attempt < 3:
+            # o Windows acabou de ligar e a rede ainda não subiu: tenta de novo
+            self.root.after(60000, lambda: self.check_update(False, attempt + 1))
+
+    def _install_when_idle(self, path, version):
+        # Não interrompe quem está digitando uma nota, editando ou em tela cheia
+        dialogs = [w for w in self.root.winfo_children()
+                   if isinstance(w, ctk.CTkToplevel) and w is not getattr(self, "_settings_dlg", None)]
+        if self.entry.get() or dialogs or self.balls_hidden:
+            self.root.after(15000, lambda: self._install_when_idle(path, version))
+            return
+        self.cfg["update_tried"] = {"version": version, "at": time.time()}
+        self.save_config()
+        self.save_data()
+        try:
+            run_installer(path)
+        except Exception:
+            remove_update_file(path)
+            self._upd, self._upd_busy = ("upd_error", ""), False
+            return
+        self._tray_quit()
 
     # --- ações de UI ---
     def _change_appearance(self, mode):
@@ -1049,21 +1588,50 @@ class AppManager:
     def _on_lang(self, value=None):
         self.update_ui()
         self.save_config()
+        dlg = getattr(self, "_settings_dlg", None)
+        if dlg is not None and dlg.winfo_exists():
+            dlg.destroy()                      # reabre já no idioma novo
+            self.root.after(50, self.show_settings)
 
     def _on_size(self, value):
-        self.size_var.set({"P": 100, "M": 150, "G": 200}[value])
+        self._size_idx = list(self.size_seg.cget("values")).index(value)
+        self.size_var.set((100, 150, 200)[self._size_idx])
+
+    def _set_sound(self, value):
+        self.sound_on = bool(value)
+        self.save_config()
+
+    def _set_notif(self, value):
+        self.notif_on = bool(value)
+        self.save_config()
+
+    def _set_auto_update(self, value):
+        self.cfg["auto_update"] = bool(value)
+        self.save_config()
 
     def update_ui(self, *args):
         l = LANGUAGES[self.lang_var.get()]
-        self.l_l.configure(text=l["lang_label"])
-        self.tut_btn.configure(text=l["tutorial_btn"])
+        self.nav.configure(values=[l["tab_notes"], l["tab_health"], l["tab_done"]])
+        self.nav.set(self.nav.cget("values")[self.PAGES.index(self.page)])
         self.t_l.configure(text=l["title"])
         self.c_btn.configure(text=l["color_btn"])
-        self.sz_l.configure(text=l["size_label"])
+        sizes = [l["size_p"], l["size_m"], l["size_g"]]
+        self.size_seg.configure(values=sizes)
+        self.size_seg.set(sizes[self._size_idx])
+        self._set_color(self.selected_color)
+        self._more_label()
+        self.act_l.configure(text=l["active_title"])
+        self.wd_l.configure(text=l["water_today"])
+        self.cup_l.configure(text=l["cup_label"])
+        self.goal_l.configure(text=l["goal_label"])
+        self.bar_sw.configure(text=l["show_bar"])
+        self.rem_l.configure(text=l["reminders"])
+        self.wt_n.configure(text=l["rem_water"])
+        self.st_n.configure(text=l["rem_stretch"])
+        for lbl in self.every_ls:
+            lbl.configure(text=l["every"])
         self.d_l.configure(text=l["repeat_label"])
         self.ln_b.configure(text=l["launch_btn"])
-        self.wt_b.configure(text=l["water_btn"])
-        self.st_b.configure(text=l["stretch_btn"])
         self.entry.configure(placeholder_text=l["text_placeholder"])
         self.urgent_sw.configure(text=l["urgent_label"])
         self.cat_l.configure(text=l["category_label"])
@@ -1079,12 +1647,12 @@ class AppManager:
             cp.configure(text=l[key])
         self.update_list()
         self.update_history()
+        self.update_water()
 
     def pick_color(self):
         c = colorchooser.askcolor(color=self.selected_color)[1]
         if c:
-            self.selected_color = c
-            self.color_swatch.configure(fg_color=c)
+            self._set_color(c)
 
     def _build_tooltips(self):
         # Dica em cada controle, sempre no idioma atual
@@ -1095,8 +1663,8 @@ class AppManager:
                             (self.cat_cb, "tip_cat"), (self.urgent_sw, "tip_urgent"),
                             (self.ln_b, "tip_launch"), (self.wt_b, "tip_water"),
                             (self.wt_e, "tip_interval_e"), (self.st_b, "tip_stretch"),
-                            (self.st_e, "tip_interval_e"), (self.sound_sw, "tip_sound"),
-                            (self.notif_sw, "tip_notif"), (self.pause_btn, "tip_pause"),
+                            (self.st_e, "tip_interval_e"), (self.plus_btn, "tip_plus"),
+                            (self.minus_btn, "tip_minus"), (self.pause_btn, "tip_pause"),
                             (self.filter_menu, "tip_filter"), (self.clear_btn, "tip_clear"),
                             (self.set_btn, "tip_settings")):
             Tooltip(widget, L(key))
@@ -1112,10 +1680,10 @@ class AppManager:
 
     def alert(self, text):
         # Som + notificação nativa (via ícone da bandeja)
-        if self.sound_sw.get() == 1:
+        if self.sound_on:
             try: winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
             except: pass
-        if self.notif_sw.get() == 1 and getattr(self, 'tray', None):
+        if self.notif_on and getattr(self, 'tray', None):
             try: self.tray.notify(text, "Dodoit")
             except: pass
 
@@ -1153,6 +1721,7 @@ class AppManager:
         self.topmost = bool(value)
         for n in list(self.notes):
             n._apply_window_prefs()
+        self.water_bar.apply_prefs()
         self.save_config()
         self._refresh_tray()
 
@@ -1160,6 +1729,7 @@ class AppManager:
         self.hide_in_capture = bool(value)
         for n in list(self.notes):
             n._apply_window_prefs()
+        self.water_bar.apply_prefs()
         self.save_config()
 
     def set_hide_fullscreen(self, value):
@@ -1180,9 +1750,14 @@ class AppManager:
                     n.show_ball()
             except Exception:
                 pass
+        self.water_bar.sync_visibility()
 
     def _fullscreen_tick(self):
         try:
+            if day_start() != self._water_day:       # virou o dia: a contagem recomeça
+                self._water_day = day_start()
+                self.update_water()
+            self.water_bar.keep_on_top()
             hide = self.hide_fullscreen and fullscreen_app_active()
             if hide != self.balls_hidden:
                 self._set_balls_hidden(hide)
@@ -1208,8 +1783,9 @@ class AppManager:
         dlg = ctk.CTkToplevel(self.root)
         self._settings_dlg = dlg
         dlg.title(l["settings_title"])
-        dlg.geometry("420x660")
-        dlg.minsize(380, 460)
+        dlg.geometry("430x680")
+        dlg.minsize(400, 460)
+        dlg.configure(fg_color=BG)
         dlg.attributes("-topmost", True)
         dlg.after(250, lambda: self._set_icon(dlg))   # o CTkToplevel troca o ícone ao abrir
 
@@ -1224,7 +1800,7 @@ class AppManager:
         def section(title):
             ctk.CTkLabel(body, text=title, anchor="w",
                          font=ctk.CTkFont(size=15, weight="bold")).pack(fill="x", padx=8, pady=(8, 6))
-            box = ctk.CTkFrame(body, corner_radius=12)
+            box = ctk.CTkFrame(body, corner_radius=14, fg_color=CARD, border_width=1, border_color=LINE)
             box.pack(fill="x", padx=4, pady=(0, 10))
             return box
 
@@ -1233,10 +1809,23 @@ class AppManager:
             sw.configure(command=lambda: command(sw.get() == 1))
             if value: sw.select()
             sw.pack(anchor="w", padx=14, pady=(12, 0))
+            if not hint:
+                return
             # a dica fica recuada sob o texto do switch, então quebra mais cedo
             ctk.CTkLabel(box, text=hint, justify="left", anchor="w", wraplength=wrap - 45,
                          text_color="gray", font=ctk.CTkFont(size=11)).pack(fill="x", padx=(60, 14),
                                                                             pady=(0, 2))
+
+        gen = section(l["sec_general"])
+        lang_row = ctk.CTkFrame(gen, fg_color="transparent")
+        lang_row.pack(fill="x", padx=14, pady=(12, 0))
+        ctk.CTkLabel(lang_row, text=l["lang_label"], font=ctk.CTkFont(size=13)).pack(side="left")
+        ctk.CTkOptionMenu(lang_row, values=list(LANGUAGES.keys()), width=110, variable=self.lang_var,
+                          fg_color=FIELD, button_color=FIELD, button_hover_color=SOFT_HOVER,
+                          text_color=TEXT, command=self._on_lang).pack(side="left", padx=10)
+        option(gen, l["opt_sound"], "", self.sound_on, self._set_sound)
+        option(gen, l["opt_notif"], "", self.notif_on, self._set_notif)
+        ctk.CTkFrame(gen, height=12, fg_color="transparent").pack()
 
         disp = section(l["sec_display"])
         option(disp, l["opt_topmost"], l["opt_topmost_hint"], self.topmost, self.set_topmost)
@@ -1247,6 +1836,8 @@ class AppManager:
         theme_row.pack(fill="x", padx=14, pady=(10, 14))
         ctk.CTkLabel(theme_row, text=l["appearance_label"], font=ctk.CTkFont(size=13)).pack(side="left")
         theme = ctk.CTkOptionMenu(theme_row, values=["Dark", "Light", "System"], width=110,
+                                  fg_color=FIELD, button_color=FIELD,
+                                  button_hover_color=SOFT_HOVER, text_color=TEXT,
                                   command=self._change_appearance)
         theme.set(self.cfg.get("theme", "Dark"))
         theme.pack(side="left", padx=10)
@@ -1268,10 +1859,24 @@ class AppManager:
         ctk.CTkLabel(sync, text=l["sync_hint"], justify="left", anchor="w", wraplength=wrap,
                      text_color="gray", font=ctk.CTkFont(size=11)).pack(fill="x", padx=14, pady=(2, 14))
 
+        upd = section(l["sec_update"])
+        option(upd, l["opt_update"], l["opt_update_hint"], self.cfg["auto_update"], self._set_auto_update)
+        upd_status = ctk.CTkLabel(upd, text="", justify="left", anchor="w", wraplength=wrap,
+                                  font=ctk.CTkFont(size=12))
+        upd_status.pack(fill="x", padx=14, pady=(8, 8))
+        upd_btn = ctk.CTkButton(upd, text=l["upd_check"], fg_color="transparent", border_width=1,
+                                text_color=("gray10", "gray90"), command=self.check_update, **btn)
+        upd_btn.pack(fill="x", padx=14, pady=(0, 14))
+
         def refresh():
             if not dlg.winfo_exists():
                 return
             l2 = LANGUAGES[self.lang_var.get()]
+            state, version = self._upd
+            if state == "idle":
+                state, version = "upd_idle", APP_VERSION
+            upd_status.configure(text=f"{l2[state]} {version}".strip())
+            upd_btn.configure(state="disabled" if self._upd_busy else "normal")
             folder = self.cfg.get("sync_dir")
             if not folder:
                 txt, color = l2["sync_off"], ("gray30", "gray70")
@@ -1325,6 +1930,7 @@ class AppManager:
                 for n in list(self.notes):          # "usar só a nuvem"
                     self._drop_ball(n)
                 self.history, self.deleted, self.hist_cleared = [], {}, 0
+                self.water, self.water_cfg_at = [], 0
         self.cfg["sync_dir"] = folder
         self.save_config()
         with self._sync_lock:
@@ -1345,7 +1951,7 @@ class AppManager:
     def log_done(self, n):
         self.history.append({"text": n.text, "cat": n.category, "color": n.color, "done": time.time()})
         self.history = self.history[-500:]
-        if self.sound_sw.get() == 1:
+        if self.sound_on:
             try:
                 if os.path.exists(DONE_SOUND):
                     winsound.PlaySound(DONE_SOUND, winsound.SND_FILENAME | winsound.SND_ASYNC)
@@ -1378,7 +1984,7 @@ class AppManager:
                          font=ctk.CTkFont(size=12)).pack(pady=20)
             return
         for h in reversed(self.history[-50:]):
-            row = ctk.CTkFrame(self.hist_frame, corner_radius=10)
+            row = ctk.CTkFrame(self.hist_frame, corner_radius=12, fg_color=CARD, border_width=1, border_color=LINE)
             row.pack(fill="x", pady=3, padx=2)
             dot = ctk.CTkFrame(row, width=12, height=12, corner_radius=6,
                                fg_color=h.get("color", "#888888"))
@@ -1419,6 +2025,8 @@ class AppManager:
                       fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=pick).pack(
             side="left", fill="x", expand=True, padx=(10, 0))
+        if n.is_water:
+            row.pack_forget()          # a cor é o que identifica os lembretes de água e alongar
 
         # urgente + categoria
         pc = ctk.CTkFrame(dlg, fg_color="transparent")
@@ -1499,7 +2107,8 @@ class AppManager:
     # --- persistência e sincronização ---
     def _load_config(self):
         cfg = {"lang": detect_windows_lang(), "sound": True, "notif": True, "theme": "Dark",
-               "topmost": True, "hide_capture": False, "hide_fullscreen": True, "sync_dir": None}
+               "topmost": True, "hide_capture": False, "hide_fullscreen": True, "sync_dir": None,
+               "show_bar": True, "auto_update": True}
         try:
             if os.path.exists(CONFIG_FILE):
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
@@ -1522,7 +2131,7 @@ class AppManager:
     def save_config(self):
         # Preferências são deste computador: não vão para a pasta sincronizada
         self.cfg.update({"lang": self.lang_var.get(),
-                         "sound": self.sound_sw.get() == 1, "notif": self.notif_sw.get() == 1,
+                         "sound": self.sound_on, "notif": self.notif_on,
                          "topmost": self.topmost, "hide_capture": self.hide_in_capture,
                          "hide_fullscreen": self.hide_fullscreen})
         try:
@@ -1532,7 +2141,9 @@ class AppManager:
 
     def _serialize(self):
         return {"version": 2, "notes": [n.to_dict() for n in self.notes],
-                "deleted": self.deleted, "history": self.history, "hist_cleared": self.hist_cleared}
+                "deleted": self.deleted, "history": self.history, "hist_cleared": self.hist_cleared,
+                "water": self.water, "water_cfg": {"cup": self.water_cup, "goal": self.water_goal,
+                                                   "at": self.water_cfg_at}}
 
     @staticmethod
     def _signature(data):
@@ -1542,7 +2153,10 @@ class AppManager:
         return (tuple(sorted((d.get("id"), d.get("updated", 0)) for d in data.get("notes", []))),
                 tuple(sorted((data.get("deleted") or {}).items())),
                 tuple(sorted((h.get("done", 0), h.get("text", "")) for h in data.get("history", []))),
-                data.get("hist_cleared", 0))
+                data.get("hist_cleared", 0),
+                tuple(sorted(str(w.get("id")) for w in data.get("water") or []
+                             if isinstance(w, dict))),
+                (data.get("water_cfg") or {}).get("at", 0))
 
     def save_data(self):
         text = json.dumps(self._serialize(), ensure_ascii=False)
@@ -1570,6 +2184,9 @@ class AppManager:
         self.history = data.get("history", [])
         self.deleted = dict(data.get("deleted") or {})
         self.hist_cleared = data.get("hist_cleared", 0)
+        self.water = self._clean_water(data.get("water"))
+        self._prune_water()
+        self._apply_water_cfg(data.get("water_cfg"))
         migrated = False
         for d in data.get("notes", []):
             if not d.get("id"):                    # notas de versões antigas ganham identidade
@@ -1653,6 +2270,12 @@ class AppManager:
                 seen.add(key)
         self.history = sorted((h for h in self.history if h.get("done", 0) > self.hist_cleared),
                               key=lambda h: h.get("done", 0))[-500:]
+
+        seen = {w["id"] for w in self.water}                 # 5) água: união dos registros
+        self.water += [w for w in self._clean_water(remote.get("water")) if w["id"] not in seen]
+        self._prune_water()
+        self._apply_water_cfg(remote.get("water_cfg"))
+        self.update_water()
 
         self.deleted = {k: v for k, v in self.deleted.items() if now - v < 30 * 86400}
         self.update_list()
@@ -1741,6 +2364,11 @@ class AppManager:
         self.cat_cb.configure(values=[""] + cats)
         sel = self.filter_menu.get()
 
+        # o botão do lembrete mostra se ele já está ativo
+        for btn, color in ((self.wt_b, WATER_COLOR), (self.st_b, STRETCH_COLOR)):
+            on = any(n.is_water and n.color.lower() == color for n in self.notes)
+            btn.configure(text=l["rem_restart" if on else "rem_start"])
+
         for w in self.list_frame.winfo_children(): w.destroy()
 
         if not self.notes:
@@ -1751,7 +2379,7 @@ class AppManager:
         for n in self.notes:
             if sel != l["filter_all"] and n.category != sel:
                 continue
-            row = ctk.CTkFrame(self.list_frame, corner_radius=10)
+            row = ctk.CTkFrame(self.list_frame, corner_radius=12, fg_color=CARD, border_width=1, border_color=LINE)
             row.pack(fill="x", pady=4, padx=2)
             dot = ctk.CTkFrame(row, width=14, height=14, corner_radius=7, fg_color=n.color)
             dot.pack(side="left", padx=(10, 8), pady=10)
@@ -1764,19 +2392,19 @@ class AppManager:
                 side="left", fill="x", expand=True)
             L = lambda k: (lambda: LANGUAGES[self.lang_var.get()][k])
             b_del = ctk.CTkButton(row, text="🗑", width=32, height=30, corner_radius=8,
-                                  fg_color="transparent", hover_color="#7f1d1d",
+                                  fg_color="transparent", hover_color=("#fecaca", "#7f1d1d"), text_color=TEXT,
                                   command=lambda x=n: x.destroy_and_remove())
             b_del.pack(side="right", padx=(0, 8))
             b_edit = ctk.CTkButton(row, text="✏", width=32, height=30, corner_radius=8,
-                                   fg_color="transparent", hover_color="#1e3a8a",
+                                   fg_color="transparent", hover_color=("#bfdbfe", "#1e3a8a"), text_color=TEXT,
                                    command=lambda x=n: self.edit_note(x))
             b_edit.pack(side="right")
             b_zzz = ctk.CTkButton(row, text="💤", width=32, height=30, corner_radius=8,
-                                  fg_color="transparent", hover_color="#3f3f46",
+                                  fg_color="transparent", hover_color=("#e4e4e7", "#3f3f46"), text_color=TEXT,
                                   command=lambda x=n: x.snooze(5))
             b_zzz.pack(side="right")
             b_ok = ctk.CTkButton(row, text="✓", width=32, height=30, corner_radius=8,
-                                 fg_color="transparent", hover_color="#14532d",
+                                 fg_color="transparent", hover_color=("#bbf7d0", "#14532d"), text_color=TEXT,
                                  command=lambda x=n: x.complete())
             b_ok.pack(side="right")
             for b, k in ((b_del, "tip_del"), (b_edit, "tip_edit"),
@@ -1789,7 +2417,7 @@ class AppManager:
 
     def _tray_open(self, icon=None, item=None):
         # Callbacks do tray rodam em outra thread — agenda pro loop principal do Tk
-        self.root.after(0, self.root.deiconify)
+        self.root.after(0, self.open_panel)
 
     def _tray_toggle_pause(self, icon=None, item=None):
         self.root.after(0, self.toggle_pause)

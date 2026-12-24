@@ -1,8 +1,8 @@
-; Instalador do DODOIT — Studio Guerra
+﻿; Instalador do DODOIT — Studio Guerra
 ; Compilar com: ISCC.exe instalador.iss
 
 #define MyAppName "DODOIT"
-#define MyAppVersion "5.2"
+#define MyAppVersion "5.3"
 #define MyAppPublisher "Studio Guerra"
 #define MyAppURL "https://guerra3d.com"
 #define MyAppExeName "DODOIT.exe"
@@ -51,3 +51,35 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\StudioGuerra.Dodoit"; Value
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ Atualização automática: o app chama este instalador com /RELAUNCH="caminho do exe".
+  Espera o app fechar antes de trocar o arquivo e reabre no final, mesmo se algo falhar. }
+function RelaunchPath: String;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|}');
+end;
+
+function InitializeSetup: Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  if RelaunchPath = '' then
+    Exit;
+  I := 0;
+  while CheckForMutexes('DodoitSingleInstanceMutex') and (I < 120) do
+  begin
+    Sleep(250);
+    I := I + 1;
+  end;
+  Sleep(2000);
+end;
+
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if (RelaunchPath <> '') and FileExists(RelaunchPath) then
+    Exec(RelaunchPath, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
