@@ -22,7 +22,7 @@ def detect_windows_lang():
     return "pt-BR" if name.startswith("pt") else "EN"
 
 APP_ID = "StudioGuerra.Dodoit"
-APP_VERSION = "5.4"
+APP_VERSION = "5.5"
 WINDOW_TITLE = f"Dodoit  •  v{APP_VERSION}"
 
 def resource_path(name):
@@ -315,6 +315,7 @@ LANGUAGES = {
         "body_manual": "Seu IMC é {}. O cálculo sugere {} L; você está usando uma meta manual.",
         "body_hint": "Estimativa geral de 35 ml por quilo. Não substitui orientação médica.",
         "alerts_title": "Avisos de atraso", "opt_alerts": "Avisar quando eu estiver atrasado na água",
+        "opt_alert_sound": "Tocar som nos avisos de atraso",
         "alerts_hint": "Durante este horário, avisa a cada 2 horas se você estiver mais de um copo atrás "
                        "do ritmo, e uma vez por dia se a média de 7 dias estiver baixa.",
         "from_label": "Das", "to_label": "Até",
@@ -422,7 +423,8 @@ LANGUAGES = {
             "Se você demorar a fechá-los, eles ficam cada vez mais rápidos!\n\n"
             "▸ QUANTO VOCÊ JÁ BEBEU\n"
             "O ✓ da bolinha de água soma um copo; o ✕ dispensa sem somar. O cacto flutuante "
-            "fica verde e forte conforme você bebe. Sem água ele vai ficando cinza, murcha e morre; "
+            "fica verde e forte conforme você bebe. Atrasado, ele fica triste; com até 30% da meta, marrom; "
+            "sem água, cinza, e morre; "
             "beba para ele reviver. O vaso fica vermelho quando você está mais de um copo atrás do "
             "ritmo do dia. Use + e − para corrigir e arraste para mudar de lugar. "
             "O total zera à meia-noite.\n\n"
@@ -461,6 +463,7 @@ LANGUAGES = {
         "body_manual": "Your BMI is {}. The suggestion is {} L; you are using a manual goal.",
         "body_hint": "General estimate of 35 ml per kilo. Not a substitute for medical advice.",
         "alerts_title": "Behind-pace alerts", "opt_alerts": "Alert me when I'm behind on water",
+        "opt_alert_sound": "Play a sound with these alerts",
         "alerts_hint": "Within these hours, alerts every 2 hours if you are more than one cup behind pace, "
                        "and once a day if your 7-day average is low.",
         "from_label": "From", "to_label": "To",
@@ -567,7 +570,8 @@ LANGUAGES = {
             "The longer you take to close them, the faster they get!\n\n"
             "▸ HOW MUCH YOU DRANK\n"
             "✓ on the water ball adds one cup; ✕ dismisses it without adding. The floating cactus "
-            "grows green and strong as you drink. Without water it turns gray, withers and dies; drink to "
+            "grows green and strong as you drink. Behind pace it gets sad; at 30% of the goal or less, brown; "
+            "with no water it turns gray and dies; drink to "
             "revive it. The pot turns red when you are more than one cup behind the day's pace. "
             "Use + and − to adjust the total and drag it anywhere. "
             "It resets at midnight.\n\n"
@@ -1183,9 +1187,10 @@ class WaterBar(tk.Toplevel):
         size = (out[0] * 3, out[1] * 3)
         p = lambda *v: [int(n * k) for n in v]
         mix = lambda a, b, t: a + (b - a) * t
-        def color(dead, alive):
-            pair = [[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (dead, alive)]
-            return tuple(int(mix(x, y, life)) for x, y in zip(*pair))
+        dry = late and drunk <= 0.3         # atrasado e com até 30% da meta: marrom, cinza só no fim
+        def color(dead, alive, brown=None):
+            pair = [[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (dead, brown if dry and brown else alive)]
+            return tuple(int(mix(x, y, min(1.0, life / 0.3) if dry else life)) for x, y in zip(*pair))
         strong = min(1.0, drunk) * life
         dead = life <= 0
 
@@ -1217,10 +1222,10 @@ class WaterBar(tk.Toplevel):
 
         line = "#f87171" if late else color("#c3c7ce", "#86efac")
         body = Image.new("RGB", size, line)
-        flesh = Image.new("RGB", size, color("#62666e", "#1f6b3a"))
+        flesh = Image.new("RGB", size, color("#62666e", "#1f6b3a", "#6b4423"))
         d = ImageDraw.Draw(flesh)
-        d.rectangle(p(0, 134 - 124 * min(1.0, drunk), cls.W, cls.H), fill=color("#8b9099", "#22c55e"))
-        rib = color("#4b4f56", "#15803d")
+        d.rectangle(p(0, 134 - 124 * min(1.0, drunk), cls.W, cls.H), fill=color("#8b9099", "#22c55e", "#a8703a"))
+        rib = color("#4b4f56", "#15803d", "#472b14")
         for off in (-0.5, 0, 0.5):
             for t0, t1 in ((0.08, 0.42), (0.84, 1.0)):
                 pts = [trunk(mix(t0, t1, i / 8)) for i in range(9)]
@@ -1617,6 +1622,9 @@ class AppManager:
         self.al_sw = ctk.CTkSwitch(card, text="", font=font(13), text_color=TEXT, command=self._on_alerts)
         if self.cfg["water_alerts"]: self.al_sw.select()
         self.al_sw.pack(anchor="w", padx=16)
+        self.als_sw = ctk.CTkSwitch(card, text="", font=font(13), text_color=TEXT, command=self._on_alert_sound)
+        if self.cfg["alert_sound"]: self.als_sw.select()
+        self.als_sw.pack(anchor="w", padx=16, pady=(8, 0))
         self.al_hint = ctk.CTkLabel(card, text="", justify="left", wraplength=340, **caption)
         self.al_hint.pack(anchor="w", padx=16, pady=(6, 6))
         opt = ctk.CTkFrame(card, fg_color="transparent")
@@ -1771,7 +1779,7 @@ class AppManager:
         else:
             return
         self.save_config()
-        self.alert(text)
+        self.alert(text, sound=self.cfg["alert_sound"])
 
     def _prune_water(self):
         limit = day_start() - WATER_KEEP_DAYS * 86400
@@ -1862,6 +1870,12 @@ class AppManager:
     def _on_alerts(self):
         self.cfg["water_alerts"] = self.al_sw.get() == 1
         self.save_config()
+
+    def _on_alert_sound(self):
+        self.cfg["alert_sound"] = self.als_sw.get() == 1
+        self.save_config()
+        if self.cfg["alert_sound"]:
+            self.play_alert()               # amostra do som
 
     def update_water(self):
         total = self.water_total()
@@ -2014,7 +2028,7 @@ class AppManager:
         for w, key in ((self.week_l, "week_title"), (self.week_hint, "week_hint"), (self.body_l, "body_title"),
                        (self.weight_l, "weight_label"), (self.height_l, "height_label"),
                        (self.calc_btn, "calc_btn"), (self.body_hint, "body_hint"), (self.al_l, "alerts_title"),
-                       (self.al_sw, "opt_alerts"), (self.al_hint, "alerts_hint"), (self.from_l, "from_label"),
+                       (self.al_sw, "opt_alerts"), (self.als_sw, "opt_alert_sound"), (self.al_hint, "alerts_hint"), (self.from_l, "from_label"),
                        (self.to_l, "to_label"), (self.ws_caps[0], "avg_day"), (self.ws_caps[1], "missed7"),
                        (self.ws_caps[2], "missed30")):
             w.configure(text=l[key])
@@ -2072,11 +2086,15 @@ class AppManager:
         else:
             self.rec_e.pack_forget()
 
-    def alert(self, text):
-        # Som + notificação nativa (via ícone da bandeja)
-        if self.sound_on:
-            try: winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
-            except: pass
+    def play_alert(self):
+        try: winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
+        except Exception: pass
+
+    def alert(self, text, sound=None):
+        # Som + notificação nativa (via ícone da bandeja). Os avisos de atraso têm o próprio
+        # botão de som, que vale mesmo com os sons gerais desligados.
+        if self.sound_on if sound is None else sound:
+            self.play_alert()
         if self.notif_on and getattr(self, 'tray', None):
             try: self.tray.notify(text, "Dodoit")
             except: pass
@@ -2503,7 +2521,7 @@ class AppManager:
     def _load_config(self):
         cfg = {"lang": detect_windows_lang(), "sound": True, "notif": True, "theme": "Dark",
                "topmost": True, "hide_capture": False, "hide_fullscreen": True, "sync_dir": None,
-               "show_bar": True, "auto_update": True, "water_alerts": True}
+               "show_bar": True, "auto_update": True, "water_alerts": True, "alert_sound": True}
         try:
             if os.path.exists(CONFIG_FILE):
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
