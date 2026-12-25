@@ -2,6 +2,20 @@
 
 **Dodoit** is a floating note manager for Windows designed specifically for people with the attention span of a goldfish. Inspired by the classic DVD bouncing logo, this app ensures your tasks are never forgotten—mostly because they won't stop hitting the corners of your monitor.
 
+## 🌵 New in 5.4: Meet Spike
+
+Spike is a cactus. He lives on your desktop and only drinks when you do. How hard can it be to keep him alive?
+
+[![Spike the cactus withers, dies and comes back to life as you drink water](assets/spike.gif)](https://github.com/Vanderjohnny/dodoit/releases/download/v5.4/dodoit-5.4-en.mp4)
+
+🔊 **Watch it with sound:** [English](https://github.com/Vanderjohnny/dodoit/releases/download/v5.4/dodoit-5.4-en.mp4) · [Português](https://github.com/Vanderjohnny/dodoit/releases/download/v5.4/dodoit-5.4-pt.mp4)
+
+![Cactus states, from dead to strong](assets/cactus-states.png)
+
+*From left to right: "I had coffee", "in a minute", "okay, okay", "functional adult", "Spike now lifts".*
+
+**[⬇ Download the latest version](https://github.com/Vanderjohnny/dodoit/releases/latest)** · Already on 5.3? Just open the app, it updates itself.
+
 ## 🚀 Why do you need this? (Be honest)
 
 Let's face it: traditional sticky notes are where productivity goes to die. You write "Pay Rent" on a yellow square, stick it to your desktop, and your brain immediately treats it as wallpaper. Two weeks later, you're homeless, but hey—the wallpaper looked nice.
@@ -12,7 +26,9 @@ Let's face it: traditional sticky notes are where productivity goes to die. You 
 
 - **Aggressive Movement:** Notes bounce around your screen like a toddler on espresso. If you don't do the task, at least you can play the "will it hit the corner perfectly?" game.
 - **The Rage System:** Ignore the 💧 Water or 🧘 Stretch reminder and it gets **faster**. Up to 4× speed. It's not a bug—it's your hydration screaming at you. Both intervals are configurable, in case you're not *that* thirsty.
-- **Floating Water Bar (New!):** A tiny draggable bar shows how many liters you drank today against your goal. Hit ✓ on the water ball (or **+** on the bar) to log a cup; ✕ dismisses it without the lie. Resets at midnight, syncs across computers, turns green when you finally behave like a hydrated adult.
+- **Spike, the Floating Cactus (New!):** A draggable cactus that drinks only when you do. Hit ✓ on the water ball (or **+** on the cactus) to log a cup; ✕ dismisses it without the lie. Keep drinking and he grows green and strong. Don't, and he turns gray, withers and **dies**. One cup starts the resurrection.
+- **Water Tab (New!):** Enter your weight and height to get your BMI and a daily goal (35 ml per kilo, a general estimate, not medical advice). See the last 7 days, your daily average and exactly how many liters you *didn't* drink in 7 and 30 days.
+- **Behind-Pace Alerts (New!):** Within the hours you choose, Dodoit tells you when you're late on water, at most every 2 hours, and once a day if your 7-day average is low.
 - **Self-Updating (New!):** On launch, Dodoit checks GitHub Releases, verifies the installer's SHA-256, installs it silently and reopens itself. You can turn it off in Settings, but then the forgetting is on you.
 - **‼ Urgent Mode:** Flip one switch and the ball pulses with a red ring like it's about to detonate. Because some deadlines *are* bombs.
 - **Particle Explosions:** Finish (✓) or dismiss (✕) a note and it bursts into a satisfying shower of tiny balls. Procrastination has never felt this rewarding.
@@ -35,6 +51,10 @@ Let's face it: traditional sticky notes are where productivity goes to die. You 
 ## 📸 Sightings of Productivity
 
 ![Dodoit Demo](assets/dodoit.gif)
+
+The Water tab, a.k.a. the receipts:
+
+<img src="assets/water-tab.png" alt="Water tab with today's total, last 7 days, average and missed liters" width="360">
 
 ## 📦 Installation (For the Tech-Challenged)
 
@@ -66,7 +86,7 @@ ISCC.exe instalador.iss
 The auto-updater reads the **latest** GitHub Release. For installed copies to pick it up:
 
 1. Bump the version in both `APP_VERSION` (`dodoit.py`) and `MyAppVersion` (`instalador.iss`).
-2. Tag the release `vX.Y` (e.g. `v5.3`), not as a draft or pre-release.
+2. Tag the release `vX.Y` (e.g. `v5.4`), not as a draft or pre-release.
 3. Attach the installer named exactly `DODOIT-Setup.exe`.
 
 Versions before 5.3 have no updater, so they need one last manual install.

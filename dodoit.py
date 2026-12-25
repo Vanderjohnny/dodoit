@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox
-import threading, json, os, sys, time, webbrowser, random, math, ctypes, winsound, uuid
+import threading, json, os, sys, time, webbrowser, random, math, ctypes, winsound, uuid, datetime
 import hashlib, re, subprocess, tempfile, urllib.request
 from ctypes import wintypes
 import customtkinter as ctk
@@ -22,7 +22,7 @@ def detect_windows_lang():
     return "pt-BR" if name.startswith("pt") else "EN"
 
 APP_ID = "StudioGuerra.Dodoit"
-APP_VERSION = "5.3"
+APP_VERSION = "5.4"
 WINDOW_TITLE = f"Dodoit  •  v{APP_VERSION}"
 
 def resource_path(name):
@@ -272,7 +272,25 @@ PALETTE = ["#ffe066", "#fb923c", "#f87171", "#f472b6", "#a78bfa", "#60a5fa", "#4
 
 CUP_CHOICES = [100, 150, 200, 250, 300, 350, 400, 500, 600, 750, 1000]     # ml
 GOAL_CHOICES = [1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000]            # ml
-WATER_KEEP_DAYS = 7
+WATER_KEEP_DAYS = 30
+WATER_SYNC_DAYS = 7           # comparado na sincronização (a 5.3 só guarda 7 dias)
+LATE_COLOR = "#ef4444"
+ML_PER_KG = 35
+ALERT_GAP = 2 * 3600          # intervalo mínimo entre avisos de ritmo atrasado
+AVG_MIN_DAYS = 3              # dias com registro para a média valer um aviso
+START_HOURS = list(range(4, 13))
+END_HOURS = list(range(16, 25))
+
+def body_goal(weight, height):
+    # (IMC, meta em ml). 35 ml por kg; do IMC 30 para cima só 1/4 do peso excedente conta.
+    m2 = (height / 100) ** 2
+    limit = 30 * m2
+    used = weight if weight <= limit else limit + (weight - limit) / 4
+    return weight / m2, int(min(5000, max(1000, round(used * ML_PER_KG / 50) * 50)))
+
+def parse_number(text):
+    try: return float(str(text).strip().replace(",", "."))
+    except ValueError: return 0.0
 
 # Cor-chave da transparência (mesmo valor exato na janela, no canvas e na imagem PIL)
 KEY_COLOR = "#7e7f7e"
@@ -283,13 +301,31 @@ DONE_SOUND = r"C:\Windows\Media\Windows Print complete.wav"
 
 LANGUAGES = {
     "pt-BR": {
-        "tab_notes": "Notas", "tab_health": "Saúde", "tab_done": "Concluídas",
+        "tab_notes": "Notas", "tab_water": "Água", "tab_health": "Saúde",
+        "week_title": "Últimos 7 dias", "today": "Hoje", "weekdays": ("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"),
+        "left_today": "Faltam {} L para a meta de hoje", "left_none": "Meta de hoje concluída",
+        "pace_late": "Atrasado: {} L abaixo do ritmo", "pace_ok": "No ritmo do dia",
+        "cactus_dead": "Seu cacto morreu de sede. Beba água para ele reviver!",
+        "avg_day": "Média por dia", "missed7": "Faltou em 7 dias", "missed30": "Faltou em 30 dias",
+        "week_hint": "Considera a meta atual. Dias sem registro e o dia de hoje não entram na conta.",
+        "body_title": "Minha meta", "weight_label": "Peso (kg)", "height_label": "Altura (cm)",
+        "calc_btn": "Calcular", "body_bad": "Digite um peso de 30 a 300 kg e uma altura de 120 a 230 cm.",
+        "body_none": "Informe peso e altura para calcular quanto beber por dia.",
+        "body_auto": "Seu IMC é {}. Meta calculada em uso: {} L por dia.",
+        "body_manual": "Seu IMC é {}. O cálculo sugere {} L; você está usando uma meta manual.",
+        "body_hint": "Estimativa geral de 35 ml por quilo. Não substitui orientação médica.",
+        "alerts_title": "Avisos de atraso", "opt_alerts": "Avisar quando eu estiver atrasado na água",
+        "alerts_hint": "Durante este horário, avisa a cada 2 horas se você estiver mais de um copo atrás "
+                       "do ritmo, e uma vez por dia se a média de 7 dias estiver baixa.",
+        "from_label": "Das", "to_label": "Até",
+        "alert_pace": "Você está {} L atrás do ritmo de hoje. Que tal um copo de água? 💧",
+        "alert_avg": "Sua média está em {} L por dia, abaixo da meta de {} L. 💧", "tab_done": "Concluídas",
         "more_opts": "Mais opções  ▾", "less_opts": "Menos opções  ▴",
         "water_today": "Água hoje", "cup_label": "Copo", "goal_label": "Meta diária",
-        "show_bar": "Mostrar barrinha flutuante", "goal_done": "Meta de água atingida! 💧",
+        "show_bar": "Mostrar cacto flutuante", "goal_done": "Meta de água atingida! 💧",
         "reminders": "Lembretes", "rem_water": "💧  Beber água", "rem_stretch": "🧘  Alongar",
         "rem_start": "Ativar", "rem_restart": "Reiniciar", "every": "a cada",
-        "active_title": "Notas ativas", "hide_bar": "Esconder barrinha",
+        "active_title": "Notas ativas", "hide_bar": "Esconder cacto",
         "tip_plus": "Somar um copo", "tip_minus": "Tirar um copo",
         "tip_bar": "Arraste para mover. Duplo clique abre o painel.",
         "sec_general": "Geral", "opt_sound": "🔊  Sons", "opt_notif": "🔔  Notificações do Windows",
@@ -385,9 +421,14 @@ LANGUAGES = {
             "Na aba Saúde, digite o intervalo em minutos e ative cada lembrete. "
             "Se você demorar a fechá-los, eles ficam cada vez mais rápidos!\n\n"
             "▸ QUANTO VOCÊ JÁ BEBEU\n"
-            "O ✓ da bolinha de água soma um copo; o ✕ dispensa sem somar. A barrinha flutuante "
-            "mostra o total do dia: use + e − para corrigir e arraste para mudar de lugar. "
-            "O total zera à meia-noite. Copo e meta ficam na aba Saúde.\n\n"
+            "O ✓ da bolinha de água soma um copo; o ✕ dispensa sem somar. O cacto flutuante "
+            "fica verde e forte conforme você bebe. Sem água ele vai ficando cinza, murcha e morre; "
+            "beba para ele reviver. O vaso fica vermelho quando você está mais de um copo atrás do "
+            "ritmo do dia. Use + e − para corrigir e arraste para mudar de lugar. "
+            "O total zera à meia-noite.\n\n"
+            "▸ META E ATRASO\n"
+            "Na aba Água, informe peso e altura para calcular a meta. Ali você também vê a média "
+            "por dia e quanto deixou de tomar. Os avisos de atraso ficam na aba Saúde.\n\n"
             "▸ PAINEL\n"
             "A aba Notas mostra as ativas (com filtro e ⏸ para pausar o movimento de todas). "
             "A aba Concluídas mostra o histórico e suas estatísticas (hoje / 7 dias / total).\n\n"
@@ -406,13 +447,31 @@ LANGUAGES = {
         )
     },
     "EN": {
-        "tab_notes": "Notes", "tab_health": "Health", "tab_done": "Done",
+        "tab_notes": "Notes", "tab_water": "Water", "tab_health": "Health",
+        "week_title": "Last 7 days", "today": "Today", "weekdays": ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+        "left_today": "{} L left to reach today's goal", "left_none": "Today's goal reached",
+        "pace_late": "Behind: {} L below pace", "pace_ok": "On pace",
+        "cactus_dead": "Your cactus died of thirst. Drink water to revive it!",
+        "avg_day": "Daily average", "missed7": "Missed in 7 days", "missed30": "Missed in 30 days",
+        "week_hint": "Based on your current goal. Today and days with no entries are not counted.",
+        "body_title": "My goal", "weight_label": "Weight (kg)", "height_label": "Height (cm)",
+        "calc_btn": "Calculate", "body_bad": "Enter a weight of 30 to 300 kg and a height of 120 to 230 cm.",
+        "body_none": "Enter your weight and height to calculate how much to drink per day.",
+        "body_auto": "Your BMI is {}. Calculated goal in use: {} L per day.",
+        "body_manual": "Your BMI is {}. The suggestion is {} L; you are using a manual goal.",
+        "body_hint": "General estimate of 35 ml per kilo. Not a substitute for medical advice.",
+        "alerts_title": "Behind-pace alerts", "opt_alerts": "Alert me when I'm behind on water",
+        "alerts_hint": "Within these hours, alerts every 2 hours if you are more than one cup behind pace, "
+                       "and once a day if your 7-day average is low.",
+        "from_label": "From", "to_label": "To",
+        "alert_pace": "You are {} L behind today's pace. How about a glass of water? 💧",
+        "alert_avg": "Your average is {} L per day, below your goal of {} L. 💧", "tab_done": "Done",
         "more_opts": "More options  ▾", "less_opts": "Fewer options  ▴",
         "water_today": "Water today", "cup_label": "Cup", "goal_label": "Daily goal",
-        "show_bar": "Show floating bar", "goal_done": "Water goal reached! 💧",
+        "show_bar": "Show floating cactus", "goal_done": "Water goal reached! 💧",
         "reminders": "Reminders", "rem_water": "💧  Drink water", "rem_stretch": "🧘  Stretch",
         "rem_start": "Start", "rem_restart": "Restart", "every": "every",
-        "active_title": "Active notes", "hide_bar": "Hide bar",
+        "active_title": "Active notes", "hide_bar": "Hide cactus",
         "tip_plus": "Add one cup", "tip_minus": "Remove one cup",
         "tip_bar": "Drag to move. Double-click opens the panel.",
         "sec_general": "General", "opt_sound": "🔊  Sounds", "opt_notif": "🔔  Windows notifications",
@@ -507,9 +566,14 @@ LANGUAGES = {
             "In the Health tab, type the interval in minutes and start each reminder. "
             "The longer you take to close them, the faster they get!\n\n"
             "▸ HOW MUCH YOU DRANK\n"
-            "✓ on the water ball adds one cup; ✕ dismisses it without adding. The floating bar "
-            "shows today's total: use + and − to adjust it and drag it anywhere. "
-            "It resets at midnight. Cup size and goal are in the Health tab.\n\n"
+            "✓ on the water ball adds one cup; ✕ dismisses it without adding. The floating cactus "
+            "grows green and strong as you drink. Without water it turns gray, withers and dies; drink to "
+            "revive it. The pot turns red when you are more than one cup behind the day's pace. "
+            "Use + and − to adjust the total and drag it anywhere. "
+            "It resets at midnight.\n\n"
+            "▸ GOAL AND SHORTFALL\n"
+            "In the Water tab, enter your weight and height to calculate the goal. It also shows your "
+            "daily average and how much you missed. Behind-pace alerts are in the Health tab.\n\n"
             "▸ PANEL\n"
             "The Notes tab shows active notes (with a filter and ⏸ to pause all movement). "
             "The Done tab shows completed notes and your stats (today / 7 days / total).\n\n"
@@ -975,7 +1039,9 @@ class PostItBall(tk.Toplevel):
 
 # --- Barrinha flutuante com a água do dia ---
 class WaterBar(tk.Toplevel):
-    W, H = 246, 42            # tamanho em 100% de escala do Windows
+    # Cacto em 100% de escala do Windows: enche de baixo para cima; − e + ficam ao lado do tronco
+    W, H = 132, 178
+    MINUS, PLUS, BTN_R = (17, 116), (115, 116), 13
 
     def __init__(self, manager):
         super().__init__(manager.root)
@@ -985,6 +1051,7 @@ class WaterBar(tk.Toplevel):
         self.attributes("-transparentcolor", KEY_COLOR)
         try: k = ctk.ScalingTracker.get_window_dpi_scaling(manager.root)
         except Exception: k = 1.0
+        self.k = k
         self.w, self.h = int(self.W * k), int(self.H * k)
         self.canvas = tk.Canvas(self, width=self.w, height=self.h, bg=KEY_COLOR,
                                 highlightthickness=0, cursor="hand2")
@@ -995,6 +1062,13 @@ class WaterBar(tk.Toplevel):
         self._pos = None      # última posição durante o arraste
 
         x, y = manager.cfg.get("bar_x"), manager.cfg.get("bar_y")
+        if manager.cfg.get("bar_shape") != "cactus":
+            # A barra da 5.3 era deitada (246 x 42): o cacto nasce com a base no mesmo lugar
+            if isinstance(x, int) and isinstance(y, int):
+                x, y = x + int(246 * k) - self.w, y + int(42 * k) - self.h
+                manager.cfg["bar_x"], manager.cfg["bar_y"] = x, y
+            manager.cfg["bar_shape"] = "cactus"
+            manager.save_config()
         if not isinstance(x, int) or not isinstance(y, int) \
                 or not point_on_screen(x + self.w // 2, y + self.h // 2):
             x = self.winfo_screenwidth() - self.w - 24
@@ -1018,11 +1092,16 @@ class WaterBar(tk.Toplevel):
 
     def _tip(self):
         if self._drag: return ""
-        return self._text({"minus": "tip_minus", "plus": "tip_plus"}.get(self.zone, "tip_bar"))
+        if self.zone: return self._text("tip_" + self.zone)
+        m = self.manager
+        pace = self._text("pace_late").format(m._litres(m.water_behind())) + "\n" if m.water_late() else ""
+        if m.cactus_life() <= 0: pace = self._text("cactus_dead") + "\n" + pace
+        return pace + self._text("tip_bar")
 
-    def _zone_at(self, x):
-        if x >= self.w - self.h: return "plus"
-        if x >= self.w - 2 * self.h: return "minus"
+    def _zone_at(self, x, y):
+        for zone, (cx, cy) in (("minus", self.MINUS), ("plus", self.PLUS)):
+            if math.hypot(x / self.k - cx, y / self.k - cy) <= self.BTN_R + 2:
+                return zone
         return None
 
     def _set_zone(self, zone):
@@ -1031,10 +1110,10 @@ class WaterBar(tk.Toplevel):
             self.redraw()
 
     def _on_motion(self, e):
-        self._set_zone(self._zone_at(e.x))
+        self._set_zone(self._zone_at(e.x, e.y))
 
     def _on_press(self, e):
-        zone = self._zone_at(e.x)
+        zone = self._zone_at(e.x, e.y)
         if zone:
             self.manager.drink(1 if zone == "plus" else -1)
         else:
@@ -1054,15 +1133,15 @@ class WaterBar(tk.Toplevel):
                 self.manager.save_config()
 
     def _on_double(self, e):
-        if self._zone_at(e.x):
+        if self._zone_at(e.x, e.y):
             self._on_press(e)          # cliques rápidos no + ou no − contam todos
         else:
             self._drag = None
-            self.manager.open_panel("health")
+            self.manager.open_panel("water")
 
     def _on_menu(self, e):
         m = tk.Menu(self, tearoff=0)
-        m.add_command(label=self._text("tray_open"), command=lambda: self.manager.open_panel("health"))
+        m.add_command(label=self._text("tray_open"), command=lambda: self.manager.open_panel("water"))
         m.add_command(label=self._text("hide_bar"), command=lambda: self.manager.set_show_bar(False))
         try: m.tk_popup(e.x_root, e.y_root)
         finally: m.grab_release()
@@ -1086,42 +1165,111 @@ class WaterBar(tk.Toplevel):
             self.lift()
 
     def redraw(self):
-        # Desenha em 3x e reduz: bordas e textos lisos
-        k = 3
-        w, h = self.w * k, self.h * k
-        drunk, goal = self.manager.water_total(), self.manager.water_goal
-        done = drunk >= goal
-        box = [k, k, w - k - 1, h - k - 1]
-        shape = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(shape).rounded_rectangle(box, radius=h // 2, fill=255)
-
-        body = Image.new("RGB", (w, h), "#122033")
-        d = ImageDraw.Draw(body)
-        d.rectangle([0, 0, int(w * min(1.0, drunk / goal)), h], fill="#15803d" if done else "#0369a1")
-        # gota
-        cx, cy, r = int(h * 0.52), int(h * 0.57), int(h * 0.17)
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="#7dd3fc")
-        d.polygon([(cx, cy - int(r * 2.1)), (cx - int(r * 0.88), cy - int(r * 0.45)),
-                   (cx + int(r * 0.88), cy - int(r * 0.45))], fill="#7dd3fc")
-        d.text((int(h * 0.88), h // 2), self.manager.water_text(), font=self._font(int(h * 0.38)),
-               fill="#ffffff", anchor="lm")
-        # botões − e +
-        for zone, x in (("minus", w - int(h * 1.42)), ("plus", w - int(h * 0.52))):
-            rr = int(h * 0.33)
-            d.ellipse([x - rr, h // 2 - rr, x + rr, h // 2 + rr],
-                      fill="#38bdf8" if self.zone == zone else "#28415f")
-            a, t = int(h * 0.14), max(k, int(h * 0.028))
-            d.rectangle([x - a, h // 2 - t, x + a, h // 2 + t], fill="#ffffff")
-            if zone == "plus":
-                d.rectangle([x - t, h // 2 - a, x + t, h // 2 + a], fill="#ffffff")
-        d.rounded_rectangle(box, radius=h // 2, outline="#4ade80" if done else "#38bdf8", width=k + 1)
-
-        body = body.resize((self.w, self.h), Image.LANCZOS)
-        mask = shape.resize((self.w, self.h), Image.LANCZOS).point(lambda a: 255 if a >= 128 else 0)
-        img = Image.new("RGB", (self.w, self.h), KEY_RGB)
-        img.paste(body, (0, 0), mask)
-        self._photo = ImageTk.PhotoImage(img, master=self)
+        m = self.manager
+        img, mask = self.render(self.k, m.water_total() / m.water_goal, m.cactus_life(), m.water_late(),
+                                m.water_text(), self.zone)
+        self.w, self.h = img.size
+        out = Image.new("RGB", img.size, KEY_RGB)
+        out.paste(img, (0, 0), mask.point(lambda a: 255 if a >= 128 else 0))
+        self._photo = ImageTk.PhotoImage(out, master=self)
         self.canvas.itemconfig(self.item, image=self._photo)
+
+    @classmethod
+    def render(cls, scale, drunk, life, late, text, zone=None):
+        # drunk: fração da meta já bebida; life: 1 = saudável, 0 = morto de sede.
+        # Desenha em 3x e reduz: bordas e textos lisos. Devolve (imagem, máscara).
+        k = 3 * scale
+        out = (int(cls.W * scale), int(cls.H * scale))
+        size = (out[0] * 3, out[1] * 3)
+        p = lambda *v: [int(n * k) for n in v]
+        mix = lambda a, b, t: a + (b - a) * t
+        def color(dead, alive):
+            pair = [[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (dead, alive)]
+            return tuple(int(mix(x, y, life)) for x, y in zip(*pair))
+        strong = min(1.0, drunk) * life
+        dead = life <= 0
+
+        # Esqueleto: o tronco tomba e os braços caem conforme a vida acaba; a água engrossa tudo
+        sag = (1 - life) ** 1.5
+        base, bend = (66, 140), (66, mix(80, 62, life))
+        top = (66 + 26 * sag, mix(62, 34, life))
+        def trunk(t):
+            return tuple((1 - t) ** 2 * a + 2 * t * (1 - t) * b + t * t * c for a, b, c in zip(base, bend, top))
+        thick = mix(15, 18, life) + 6 * strong
+        arm = mix(6.5, 8.5, life) + 2.5 * strong
+        blobs = [(*trunk(i / 40), thick) for i in range(41)]
+        for side, up in ((-1, 0), (1, -8)):
+            path = [(66, mix(84, 88, life) + up), (66 + side * 40, mix(76, 88, life) + up),
+                    (66 + side * mix(46, 42, life), mix(94, 50, life) + up * life)]
+            for (x0, y0), (x1, y1) in zip(path, path[1:]):
+                blobs += [(mix(x0, x1, i / 16), mix(y0, y1, i / 16), arm) for i in range(17)]
+            if strong > 0.6:                    # muque
+                blobs.append((66 + side * 37, 80 + up, arm + 9 * (strong - 0.6)))
+
+        def silhouette(shrink):
+            im = Image.new("L", size, 0)
+            sd = ImageDraw.Draw(im)
+            for x, y, r in blobs:
+                r -= shrink
+                sd.ellipse(p(x - r, y - r, x + r, y + r), fill=255)
+            sd.rectangle(p(0, 140, cls.W, cls.H), fill=0)
+            return im
+
+        line = "#f87171" if late else color("#c3c7ce", "#86efac")
+        body = Image.new("RGB", size, line)
+        flesh = Image.new("RGB", size, color("#62666e", "#1f6b3a"))
+        d = ImageDraw.Draw(flesh)
+        d.rectangle(p(0, 134 - 124 * min(1.0, drunk), cls.W, cls.H), fill=color("#8b9099", "#22c55e"))
+        rib = color("#4b4f56", "#15803d")
+        for off in (-0.5, 0, 0.5):
+            for t0, t1 in ((0.08, 0.42), (0.84, 1.0)):
+                pts = [trunk(mix(t0, t1, i / 8)) for i in range(9)]
+                d.line([v for x, y in pts for v in p(x + off * thick, y)], fill=rib, width=int(1.6 * k))
+        body.paste(flesh, (0, 0), silhouette(1.6))
+
+        # rosto: também mostra o estado para quem não distingue as cores
+        d = ImageDraw.Draw(body)
+        fx, fy = trunk(0.68)
+        w = max(1, int(2 * k))
+        for x in (fx - 7, fx + 7):
+            if dead:
+                d.line(p(x - 3, fy - 4, x + 3, fy + 2), fill="#ffffff", width=w)
+                d.line(p(x - 3, fy + 2, x + 3, fy - 4), fill="#ffffff", width=w)
+            else:
+                d.ellipse(p(x - 2.6, fy - 4, x + 2.6, fy + 2), fill="#ffffff")
+        if dead:
+            d.line(p(fx - 5, fy + 9, fx + 5, fy + 9), fill="#ffffff", width=w)
+        elif late:
+            d.arc(p(fx - 6, fy + 7, fx + 6, fy + 17), 200, 340, fill="#ffffff", width=w)
+        else:
+            d.arc(p(fx - 6, fy + 1, fx + 6, fy + 12), 20, 160, fill="#ffffff", width=w)
+
+        # vaso com o total do dia: vermelho no atraso
+        shape = silhouette(0)
+        sd = ImageDraw.Draw(shape)
+        pot = ((12, 140, 120, 176, 9), (6, 132, 126, 145, 5))
+        fills = ("#7f1d1d", "#b91c1c") if late else ("#122033", "#1e3350")
+        for x0, y0, x1, y1, r in pot:
+            sd.rounded_rectangle(p(x0, y0, x1, y1), radius=int(r * k), fill=255)
+            d.rounded_rectangle(p(x0, y0, x1, y1), radius=int(r * k), fill=line)
+        for (x0, y0, x1, y1, r), fill in zip(pot, fills):
+            d.rounded_rectangle(p(x0 + 1.5, y0 + 1.5, x1 - 1.5, y1 - 1.5), radius=int((r - 1) * k), fill=fill)
+        fs = int(16 * k)
+        while fs > 8 and d.textlength(text, font=cls._font(fs)) > 98 * k:
+            fs -= 1
+        d.text(p(66, 159), text, font=cls._font(fs), fill="#ffffff", anchor="mm")
+
+        # botões − e +
+        for name, (x, y) in (("minus", cls.MINUS), ("plus", cls.PLUS)):
+            r = cls.BTN_R
+            for draw, fill in ((sd, 255), (d, line)):
+                draw.ellipse(p(x - r, y - r, x + r, y + r), fill=fill)
+            d.ellipse(p(x - r + 1.5, y - r + 1.5, x + r - 1.5, y + r - 1.5),
+                      fill="#0ea5e9" if zone == name else "#1e3350")
+            d.rectangle(p(x - 6, y - 1.2, x + 6, y + 1.2), fill="#ffffff")
+            if name == "plus":
+                d.rectangle(p(x - 1.2, y - 6, x + 1.2, y + 6), fill="#ffffff")
+        return body.resize(out, Image.LANCZOS), shape.resize(out, Image.LANCZOS)
 
     @staticmethod
     def _font(size):
@@ -1150,6 +1298,11 @@ class AppManager:
         # Água: cada copo é um registro próprio, então dois computadores somam sem conflito
         self.water = []            # [{"id", "t", "ml"}]; ml negativo = correção
         self.water_cup, self.water_goal, self.water_cfg_at = 250, 2000, 0
+        self.body_weight, self.body_height = 0, 0       # kg, cm (0 = não informado)
+        self.goal_auto = False                          # meta calculada pelo peso e altura
+        self.pace_start, self.pace_end = 8, 22          # horas em que a meta é distribuída
+        self._started_at = time.time()
+        self._water_minute = None
         self.water_bar = None
         self._water_day = day_start()
         self._upd = ("idle", "")   # estado mostrado nas configurações
@@ -1223,8 +1376,8 @@ class AppManager:
                                      font=font(15, True), command=self.show_tutorial, **ghost)
         self.tut_btn.pack(side="right", padx=(0, 8))
 
-        # Navegação: Notas / Saúde / Concluídas
-        self.nav = ctk.CTkSegmentedButton(self.root, values=["1", "2", "3"], height=38, corner_radius=12,
+        # Navegação: Notas / Água / Saúde / Concluídas
+        self.nav = ctk.CTkSegmentedButton(self.root, values=["1", "2", "3", "4"], height=38, corner_radius=12,
                                           font=font(13, True), fg_color=CARD, unselected_color=CARD,
                                           unselected_hover_color=SOFT_HOVER, selected_color=ACCENT,
                                           selected_hover_color=ACCENT_HOVER, text_color=TEXT,
@@ -1240,11 +1393,12 @@ class AppManager:
         self.pages = {k: ctk.CTkFrame(self.root, fg_color="transparent") for k in self.PAGES}
         self.page = "notes"
         self._build_notes_page(self.pages["notes"], font, ghost, field, menu, caption)
-        self._build_health_page(self.pages["health"], font, ghost, field, menu, caption)
+        self._build_water_page(self.pages["water"], font, ghost, field, menu, caption)
+        self._build_health_page(self.pages["health"], font, field, menu, caption)
         self._build_done_page(self.pages["done"], font, ghost)
         self.show_page("notes")
 
-    PAGES = ("notes", "health", "done")
+    PAGES = ("notes", "water", "health", "done")
 
     def _build_notes_page(self, page, font, ghost, field, menu, caption):
         card = self._card(page)
@@ -1324,7 +1478,9 @@ class AppManager:
         self.list_frame = ctk.CTkScrollableFrame(page, fg_color="transparent")
         self.list_frame.pack(fill="both", expand=True)
 
-    def _build_health_page(self, page, font, ghost, field, menu, caption):
+    def _build_water_page(self, page, font, ghost, field, menu, caption):
+        page = ctk.CTkScrollableFrame(page, fg_color="transparent")
+        page.pack(fill="both", expand=True)
         # Água do dia
         card = self._card(page)
         self.wd_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
@@ -1337,7 +1493,11 @@ class AppManager:
         self.wd_pct.pack(side="right")
         self.wd_prog = ctk.CTkProgressBar(card, height=12, corner_radius=6, fg_color=FIELD,
                                           progress_color=WATER_COLOR)
-        self.wd_prog.pack(fill="x", padx=16, pady=(0, 12))
+        self.wd_prog.pack(fill="x", padx=16, pady=(0, 6))
+        self.wd_left = ctk.CTkLabel(card, text="", font=font(13), text_color=TEXT, height=20)
+        self.wd_left.pack(anchor="w", padx=16)
+        self.wd_pace = ctk.CTkLabel(card, text="", font=font(13, True), height=20)
+        self.wd_pace.pack(anchor="w", padx=16, pady=(0, 10))
         b_row = ctk.CTkFrame(card, fg_color="transparent")
         b_row.pack(fill="x", padx=16, pady=(0, 12))
         self.minus_btn = ctk.CTkButton(b_row, text="−", width=52, height=42, corner_radius=12,
@@ -1348,6 +1508,63 @@ class AppManager:
                                       command=lambda: self.drink(1))
         self.plus_btn.pack(side="left", fill="x", expand=True)
 
+        # Semana: um dia por coluna, mais o que deixou de tomar
+        card = self._card(page)
+        self.week_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
+        self.week_l.pack(anchor="w", padx=16, pady=(12, 4))
+        chart = ctk.CTkFrame(card, fg_color="transparent")
+        chart.pack(fill="x", padx=10)
+        self.day_cols = []
+        for i in range(8):
+            chart.grid_columnconfigure(i, weight=1, uniform="d")
+            val = ctk.CTkLabel(chart, text="", font=font(11), text_color=TEXT, height=18)
+            val.grid(row=0, column=i)
+            bar = ctk.CTkProgressBar(chart, orientation="vertical", width=20, height=84, corner_radius=10,
+                                     fg_color=FIELD)
+            bar.grid(row=1, column=i)
+            day = ctk.CTkLabel(chart, text="", font=font(11, i == 7), text_color=TEXT if i == 7 else MUTED,
+                               height=20)
+            day.grid(row=2, column=i)
+            self.day_cols.append((val, bar, day))
+        stats = ctk.CTkFrame(card, fg_color="transparent")
+        stats.pack(fill="x", padx=12, pady=(10, 0))
+        self.ws_vals, self.ws_caps = [], []
+        for i in range(3):
+            stats.grid_columnconfigure(i, weight=1, uniform="s")
+            v = ctk.CTkLabel(stats, text="", font=font(18, True), text_color=TEXT)
+            v.grid(row=0, column=i)
+            cp = ctk.CTkLabel(stats, text="", font=font(11), text_color=MUTED, height=16)
+            cp.grid(row=1, column=i)
+            self.ws_vals.append(v)
+            self.ws_caps.append(cp)
+        self.week_hint = ctk.CTkLabel(card, text="", justify="left", wraplength=310, **{**caption, "font": font(11)})
+        self.week_hint.pack(anchor="w", padx=16, pady=(8, 12))
+
+        # Meta pelo corpo, copo e meta manual
+        card = self._card(page)
+        self.body_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
+        self.body_l.pack(anchor="w", padx=16, pady=(12, 4))
+        opt = ctk.CTkFrame(card, fg_color="transparent")
+        opt.pack(fill="x", padx=16)
+        opt.grid_columnconfigure((0, 1, 2), weight=1, uniform="w")
+        self.weight_l = ctk.CTkLabel(opt, text="", **caption)
+        self.weight_l.grid(row=0, column=0, sticky="w")
+        self.height_l = ctk.CTkLabel(opt, text="", **caption)
+        self.height_l.grid(row=0, column=1, sticky="w", padx=(8, 0))
+        self.weight_e = ctk.CTkEntry(opt, height=34, width=60, justify="center", **field)
+        self.weight_e.grid(row=1, column=0, sticky="ew")
+        self.height_e = ctk.CTkEntry(opt, height=34, width=60, justify="center", **field)
+        self.height_e.grid(row=1, column=1, sticky="ew", padx=(8, 0))
+        self.calc_btn = ctk.CTkButton(opt, text="", height=34, width=60, corner_radius=10, font=font(12, True),
+                                      fg_color=WATER_HOVER, hover_color="#0369a1", command=self.calc_goal)
+        self.calc_btn.grid(row=1, column=2, sticky="ew", padx=(8, 0))
+        for e in (self.weight_e, self.height_e):
+            e.bind("<Return>", lambda _: self.calc_goal())
+        self.body_info = ctk.CTkLabel(card, text="", font=font(13), text_color=TEXT, justify="left",
+                                      anchor="w", wraplength=310)
+        self.body_info.pack(anchor="w", padx=16, pady=(8, 0))
+        self.body_hint = ctk.CTkLabel(card, text="", justify="left", wraplength=310, **{**caption, "font": font(11)})
+        self.body_hint.pack(anchor="w", padx=16, pady=(0, 6))
         opt = ctk.CTkFrame(card, fg_color="transparent")
         opt.pack(fill="x", padx=16, pady=(0, 10))
         opt.grid_columnconfigure((0, 1), weight=1, uniform="w")
@@ -1356,16 +1573,17 @@ class AppManager:
         self.goal_l = ctk.CTkLabel(opt, text="", **caption)
         self.goal_l.grid(row=0, column=1, sticky="w", padx=(10, 0))
         self.cup_menu = ctk.CTkOptionMenu(opt, values=["—"], height=34, corner_radius=10,
-                                          command=lambda v: self._on_water_cfg(), **menu)
+                                          command=self._on_cup, **menu)
         self.cup_menu.grid(row=1, column=0, sticky="ew")
         self.goal_menu = ctk.CTkOptionMenu(opt, values=["—"], height=34, corner_radius=10,
-                                           command=lambda v: self._on_water_cfg(), **menu)
+                                           command=self._on_goal, **menu)
         self.goal_menu.grid(row=1, column=1, sticky="ew", padx=(10, 0))
         self.bar_sw = ctk.CTkSwitch(card, text="", font=font(13), text_color=TEXT,
                                     command=lambda: self.set_show_bar(self.bar_sw.get() == 1))
         if self.cfg["show_bar"]: self.bar_sw.select()
         self.bar_sw.pack(anchor="w", padx=16, pady=(4, 14))
 
+    def _build_health_page(self, page, font, field, menu, caption):
         # Lembretes
         card = self._card(page)
         self.rem_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
@@ -1391,6 +1609,29 @@ class AppManager:
 
         self.wt_n, self.wt_b, self.wt_e = reminder("30", WATER_HOVER, "#0369a1", self.add_water, 4)
         self.st_n, self.st_b, self.st_e = reminder("60", "#15803d", "#166534", self.add_stretch, 14)
+
+        # Avisos de atraso na água
+        card = self._card(page)
+        self.al_l = ctk.CTkLabel(card, text="", font=font(15, True), text_color=TEXT)
+        self.al_l.pack(anchor="w", padx=16, pady=(12, 6))
+        self.al_sw = ctk.CTkSwitch(card, text="", font=font(13), text_color=TEXT, command=self._on_alerts)
+        if self.cfg["water_alerts"]: self.al_sw.select()
+        self.al_sw.pack(anchor="w", padx=16)
+        self.al_hint = ctk.CTkLabel(card, text="", justify="left", wraplength=340, **caption)
+        self.al_hint.pack(anchor="w", padx=16, pady=(6, 6))
+        opt = ctk.CTkFrame(card, fg_color="transparent")
+        opt.pack(fill="x", padx=16, pady=(0, 14))
+        opt.grid_columnconfigure((0, 1), weight=1, uniform="w")
+        self.from_l = ctk.CTkLabel(opt, text="", **caption)
+        self.from_l.grid(row=0, column=0, sticky="w")
+        self.to_l = ctk.CTkLabel(opt, text="", **caption)
+        self.to_l.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        self.from_menu = ctk.CTkOptionMenu(opt, values=[f"{h}h" for h in START_HOURS], height=34,
+                                           corner_radius=10, command=self._on_hours, **menu)
+        self.from_menu.grid(row=1, column=0, sticky="ew")
+        self.to_menu = ctk.CTkOptionMenu(opt, values=[f"{h}h" for h in END_HOURS], height=34,
+                                         corner_radius=10, command=self._on_hours, **menu)
+        self.to_menu.grid(row=1, column=1, sticky="ew", padx=(10, 0))
 
     def _build_done_page(self, page, font, ghost):
         stats_row = ctk.CTkFrame(page, fg_color="transparent")
@@ -1471,6 +1712,67 @@ class AppManager:
         if before < self.water_goal <= before + ml:
             self.alert(LANGUAGES[self.lang_var.get()]["goal_done"])
 
+    def water_days(self, n):
+        # [(data, ml)] dos n dias anteriores a hoje, do mais antigo ao mais recente
+        totals = {}
+        for w in self.water:
+            day = datetime.date.fromtimestamp(w["t"])
+            totals[day] = totals.get(day, 0) + w["ml"]
+        today = datetime.date.today()
+        days = [today - datetime.timedelta(days=i) for i in range(n, 0, -1)]
+        return [(day, max(0, totals.get(day, 0))) for day in days]
+
+    def water_stats(self, n):
+        # (dias com registro, média por dia, total que faltou para a meta)
+        used = [ml for _, ml in self.water_days(n) if ml > 0]
+        avg = sum(used) / len(used) if used else 0
+        return len(used), avg, sum(max(0, self.water_goal - ml) for ml in used)
+
+    def water_behind(self, now=None):
+        # Quanto falta para o ritmo: a meta é distribuída por igual entre o início e o fim do dia
+        t = datetime.datetime.fromtimestamp(time.time() if now is None else now)
+        hour = t.hour + t.minute / 60
+        part = min(1.0, max(0.0, (hour - self.pace_start) / (self.pace_end - self.pace_start)))
+        return max(0, int(self.water_goal * part - self.water_total()))
+
+    def water_late(self, now=None):
+        return self.water_behind(now) > self.water_cup
+
+    def cactus_life(self):
+        # 1 = em dia; chega a 0 (morto) quando o atraso alcança metade da meta. Beber revive.
+        return max(0.0, 1 - self.water_behind() / (self.water_goal * 0.5))
+
+    def _water_tick(self):
+        minute = int(time.time() // 60)
+        if minute == self._water_minute:
+            return
+        self._water_minute = minute
+        self.update_water()
+        self._check_water_alerts()
+
+    def _check_water_alerts(self, now=None):
+        # No máximo um aviso por vez; nada em tela cheia, fora do horário ou logo ao abrir
+        now = time.time() if now is None else now
+        t = datetime.datetime.fromtimestamp(now)
+        if not self.cfg["water_alerts"] or self.balls_hidden or now - self._started_at < 60 \
+                or not self.pace_start <= t.hour < self.pace_end:
+            return
+        l = LANGUAGES[self.lang_var.get()]
+        last = self.cfg.get("water_alert_at") or 0
+        today = t.date().isoformat()
+        count, avg, _ = self.water_stats(7)
+        if self.water_late(now) and not 0 <= now - last < ALERT_GAP:
+            self.cfg["water_alert_at"] = now
+            text = l["alert_pace"].format(self._litres(self.water_behind(now)))
+        elif self.cfg.get("water_avg_day") != today and count >= AVG_MIN_DAYS \
+                and avg < self.water_goal * 0.95 and not 0 <= now - last < 600:
+            self.cfg["water_avg_day"] = today
+            text = l["alert_avg"].format(self._litres(avg), self._litres(self.water_goal))
+        else:
+            return
+        self.save_config()
+        self.alert(text)
+
     def _prune_water(self):
         limit = day_start() - WATER_KEEP_DAYS * 86400
         self.water = [w for w in self.water if w["t"] >= limit]
@@ -1483,19 +1785,83 @@ class AppManager:
                 and isinstance(w.get("t"), (int, float)) and isinstance(w.get("ml"), (int, float))]
 
     def _apply_water_cfg(self, c):
-        # Copo e meta: vale a alteração mais recente entre os computadores
+        # Copo, meta, corpo e horário: vale a alteração mais recente entre os computadores
         try:
-            if c and c["at"] > self.water_cfg_at and c["cup"] > 0 and c["goal"] > 0:
-                self.water_cup, self.water_goal, self.water_cfg_at = int(c["cup"]), int(c["goal"]), c["at"]
+            if not c or c["at"] <= self.water_cfg_at or c["cup"] <= 0 or c["goal"] <= 0:
+                return
+            cup, goal, at = int(c["cup"]), int(c["goal"]), c["at"]
+            if "auto" in c:
+                weight, height = float(c["weight"]), float(c["height"])
+                start, end = int(c["start"]), int(c["end"])
+                if start in START_HOURS and end in END_HOURS:
+                    self.pace_start, self.pace_end = start, end
+                valid = 30 <= weight <= 300 and 120 <= height <= 230
+                self.body_weight, self.body_height = (weight, height) if valid else (0, 0)
+                self.goal_auto = bool(c["auto"]) and valid
+            elif goal != self.water_goal:
+                self.goal_auto = False          # meta escolhida num computador ainda na 5.3
+            self.water_cup, self.water_goal, self.water_cfg_at = cup, goal, at
+            self._show_water_cfg()
+            self._show_body_info()
         except (KeyError, TypeError, ValueError):
             pass
 
-    def _on_water_cfg(self):
-        self.water_cup = CUP_CHOICES[list(self.cup_menu.cget("values")).index(self.cup_menu.get())]
-        self.water_goal = GOAL_CHOICES[list(self.goal_menu.cget("values")).index(self.goal_menu.get())]
+    def _show_water_cfg(self):
+        for e, v in ((self.weight_e, self.body_weight), (self.height_e, self.body_height)):
+            e.delete(0, "end")
+            if v:
+                e.insert(0, self._number(v))
+        self.from_menu.set(f"{self.pace_start}h")
+        self.to_menu.set(f"{self.pace_end}h")
+
+    def _number(self, v):
+        txt = f"{v:.1f}".removesuffix(".0")
+        return txt.replace(".", ",") if self.lang_var.get() == "pt-BR" else txt
+
+    def _water_cfg_changed(self):
         self.water_cfg_at = time.time()
         self.save_data()
         self.update_water()
+        self._show_body_info()
+
+    def _on_cup(self, value):
+        self.water_cup = CUP_CHOICES[list(self.cup_menu.cget("values")).index(value)]
+        self._water_cfg_changed()
+
+    def _on_goal(self, value):
+        self.water_goal = GOAL_CHOICES[list(self.goal_menu.cget("values")).index(value)]
+        self.goal_auto = False
+        self._water_cfg_changed()
+
+    def calc_goal(self):
+        weight, height = parse_number(self.weight_e.get()), parse_number(self.height_e.get())
+        if 1.2 <= height <= 2.3:
+            height *= 100                       # digitou em metros
+        if not (30 <= weight <= 300 and 120 <= height <= 230):
+            self.body_info.configure(text=LANGUAGES[self.lang_var.get()]["body_bad"], text_color=LATE_COLOR)
+            return
+        self.body_weight, self.body_height = round(weight, 1), round(height, 1)
+        self.water_goal = body_goal(self.body_weight, self.body_height)[1]
+        self.goal_auto = True
+        self._show_water_cfg()
+        self._water_cfg_changed()
+
+    def _show_body_info(self):
+        l = LANGUAGES[self.lang_var.get()]
+        if self.body_weight and self.body_height:
+            bmi, goal = body_goal(self.body_weight, self.body_height)
+            text = l["body_auto" if self.goal_auto else "body_manual"].format(self._number(bmi), self._litres(goal))
+        else:
+            text = l["body_none"]
+        self.body_info.configure(text=text, text_color=TEXT)
+
+    def _on_hours(self, value=None):
+        self.pace_start, self.pace_end = int(self.from_menu.get()[:-1]), int(self.to_menu.get()[:-1])
+        self._water_cfg_changed()
+
+    def _on_alerts(self):
+        self.cfg["water_alerts"] = self.al_sw.get() == 1
+        self.save_config()
 
     def update_water(self):
         total = self.water_total()
@@ -1508,6 +1874,25 @@ class AppManager:
         self.cup_menu.set(f"{self.water_cup} ml")
         self.goal_menu.configure(values=[f"{self._litres(g)} L" for g in GOAL_CHOICES])
         self.goal_menu.set(f"{self._litres(self.water_goal)} L")
+        l = LANGUAGES[self.lang_var.get()]
+        done, late = total >= self.water_goal, self.water_late()
+        self.wd_left.configure(text=l["left_none"] if done
+                               else l["left_today"].format(self._litres(self.water_goal - total)))
+        self.wd_pace.configure(text=l["pace_late"].format(self._litres(self.water_behind())) if late
+                               else "" if done else l["pace_ok"],
+                               text_color=("#dc2626", "#f87171") if late else ("#15803d", "#4ade80"))
+        for (val, bar, day), (date, ml) in zip(self.day_cols,
+                                               self.water_days(7) + [(datetime.date.today(), total)]):
+            today = date == datetime.date.today()
+            val.configure(text=self._litres(ml) if ml or today else "–")
+            day.configure(text=l["today"] if today else l["weekdays"][date.weekday()])
+            bar.configure(progress_color=FIELD if not ml else STRETCH_COLOR if ml >= self.water_goal
+                          else LATE_COLOR if today and late else WATER_COLOR)
+            bar.set(min(1.0, ml / self.water_goal))
+        days, avg, missed = self.water_stats(7)
+        days30, _, missed30 = self.water_stats(30)
+        for v, ok, ml in zip(self.ws_vals, (days, days, days30), (avg, missed, missed30)):
+            v.configure(text=f"{self._litres(ml)} L" if ok else "–")
         if self.water_bar:
             self.water_bar.redraw()
 
@@ -1611,7 +1996,7 @@ class AppManager:
 
     def update_ui(self, *args):
         l = LANGUAGES[self.lang_var.get()]
-        self.nav.configure(values=[l["tab_notes"], l["tab_health"], l["tab_done"]])
+        self.nav.configure(values=[l["tab_notes"], l["tab_water"], l["tab_health"], l["tab_done"]])
         self.nav.set(self.nav.cget("values")[self.PAGES.index(self.page)])
         self.t_l.configure(text=l["title"])
         self.c_btn.configure(text=l["color_btn"])
@@ -1626,6 +2011,15 @@ class AppManager:
         self.goal_l.configure(text=l["goal_label"])
         self.bar_sw.configure(text=l["show_bar"])
         self.rem_l.configure(text=l["reminders"])
+        for w, key in ((self.week_l, "week_title"), (self.week_hint, "week_hint"), (self.body_l, "body_title"),
+                       (self.weight_l, "weight_label"), (self.height_l, "height_label"),
+                       (self.calc_btn, "calc_btn"), (self.body_hint, "body_hint"), (self.al_l, "alerts_title"),
+                       (self.al_sw, "opt_alerts"), (self.al_hint, "alerts_hint"), (self.from_l, "from_label"),
+                       (self.to_l, "to_label"), (self.ws_caps[0], "avg_day"), (self.ws_caps[1], "missed7"),
+                       (self.ws_caps[2], "missed30")):
+            w.configure(text=l[key])
+        self._show_water_cfg()
+        self._show_body_info()
         self.wt_n.configure(text=l["rem_water"])
         self.st_n.configure(text=l["rem_stretch"])
         for lbl in self.every_ls:
@@ -1757,6 +2151,7 @@ class AppManager:
             if day_start() != self._water_day:       # virou o dia: a contagem recomeça
                 self._water_day = day_start()
                 self.update_water()
+            self._water_tick()
             self.water_bar.keep_on_top()
             hide = self.hide_fullscreen and fullscreen_app_active()
             if hide != self.balls_hidden:
@@ -2108,7 +2503,7 @@ class AppManager:
     def _load_config(self):
         cfg = {"lang": detect_windows_lang(), "sound": True, "notif": True, "theme": "Dark",
                "topmost": True, "hide_capture": False, "hide_fullscreen": True, "sync_dir": None,
-               "show_bar": True, "auto_update": True}
+               "show_bar": True, "auto_update": True, "water_alerts": True}
         try:
             if os.path.exists(CONFIG_FILE):
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
@@ -2143,19 +2538,24 @@ class AppManager:
         return {"version": 2, "notes": [n.to_dict() for n in self.notes],
                 "deleted": self.deleted, "history": self.history, "hist_cleared": self.hist_cleared,
                 "water": self.water, "water_cfg": {"cup": self.water_cup, "goal": self.water_goal,
-                                                   "at": self.water_cfg_at}}
+                                                   "at": self.water_cfg_at, "auto": self.goal_auto,
+                                                   "weight": self.body_weight, "height": self.body_height,
+                                                   "start": self.pace_start, "end": self.pace_end}}
 
     @staticmethod
     def _signature(data):
         # O que define se duas cópias divergem: quais notas (e em que versão), o que foi
         # apagado e o histórico. Posição e ciclos automáticos não contam — senão os
         # computadores ficariam regravando o arquivo um do outro sem parar.
+        # Água com mais de 7 dias também não: a 5.3 descarta e a 5.4 devolveria, sem fim.
+        since = day_start() - WATER_SYNC_DAYS * 86400
         return (tuple(sorted((d.get("id"), d.get("updated", 0)) for d in data.get("notes", []))),
                 tuple(sorted((data.get("deleted") or {}).items())),
                 tuple(sorted((h.get("done", 0), h.get("text", "")) for h in data.get("history", []))),
                 data.get("hist_cleared", 0),
                 tuple(sorted(str(w.get("id")) for w in data.get("water") or []
-                             if isinstance(w, dict))),
+                             if isinstance(w, dict) and isinstance(w.get("t"), (int, float))
+                             and w["t"] >= since)),
                 (data.get("water_cfg") or {}).get("at", 0))
 
     def save_data(self):
