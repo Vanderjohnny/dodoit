@@ -22,7 +22,7 @@ def detect_windows_lang():
     return "pt-BR" if name.startswith("pt") else "EN"
 
 APP_ID = "StudioGuerra.Dodoit"
-APP_VERSION = "5.5"
+APP_VERSION = "5.6"
 WINDOW_TITLE = f"Dodoit  •  v{APP_VERSION}"
 
 def resource_path(name):
@@ -681,6 +681,7 @@ class PostItBall(tk.Toplevel):
         self.recurrence = recurrence
         self.interval_min = max(1, int(interval_min or 30))
         self.paused = False
+        self.hold_until = 0.0     # segue parada até aqui, mesmo sem o mouse em cima
         self.is_exploding = False
         self.is_sleeping = False
 
@@ -724,8 +725,8 @@ class PostItBall(tk.Toplevel):
         Tooltip(self.btn_z, L("tip_snooze"))
         Tooltip(self.btn_x, L("tip_del"))
 
-        self.bind("<Enter>", lambda e: setattr(self, 'paused', True))
-        self.bind("<Leave>", lambda e: setattr(self, 'paused', False))
+        self.bind("<Enter>", lambda e: self._hover(True))
+        self.bind("<Leave>", lambda e: self._hover(False))
 
         self.dx, self.dy = random.choice([4, -4]), random.choice([4, -4])
         self.particles = []
@@ -739,6 +740,13 @@ class PostItBall(tk.Toplevel):
             self.withdraw()
         self.after(120, self._apply_window_prefs)
         self.animate()
+
+    HOVER_HOLD = 2.0   # segundos parada depois que o mouse sai
+
+    def _hover(self, inside):
+        # Dá tempo de clicar nos botões mesmo se o mouse escapar da bolinha
+        self.paused = inside
+        self.hold_until = time.monotonic() + self.HOVER_HOLD
 
     BTN_POS = ((0.32, 0.75), (0.50, 0.75), (0.68, 0.75))
 
@@ -848,7 +856,8 @@ class PostItBall(tk.Toplevel):
                 self.show_ball()
                 self.manager.alert(self.text)
 
-            if not hidden and not self.is_sleeping and not self.paused and not self.manager.all_paused:
+            if not hidden and not self.is_sleeping and not self.paused \
+                    and time.monotonic() >= self.hold_until and not self.manager.all_paused:
                 step_dx, step_dy = self.dx, self.dy
                 # Água/alongar ficam mais agitadas quanto mais tempo sem serem fechadas
                 if self.is_water:

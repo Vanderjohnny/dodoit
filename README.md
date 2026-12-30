@@ -4,9 +4,9 @@
 
 **[⬇ Download for Windows](https://github.com/Vanderjohnny/dodoit/releases/latest/download/DODOIT-Setup.exe)** · Free · Português and English · Updates itself
 
-[![Colorful reminder balls bouncing around the desktop](assets/reminders.gif)](https://github.com/Vanderjohnny/dodoit/releases/download/v5.5/dodoit-en.mp4)
+[![Colorful reminder balls bouncing around the desktop](assets/reminders.gif)](https://github.com/Vanderjohnny/dodoit/releases/download/v5.6/dodoit-en.mp4)
 
-🔊 **Watch the full video with sound:** [English](https://github.com/Vanderjohnny/dodoit/releases/download/v5.5/dodoit-en.mp4) · [Português](https://github.com/Vanderjohnny/dodoit/releases/download/v5.5/dodoit-pt.mp4)
+🔊 **Watch the full video with sound:** [English](https://github.com/Vanderjohnny/dodoit/releases/download/v5.6/dodoit-en.mp4) · [Português](https://github.com/Vanderjohnny/dodoit/releases/download/v5.6/dodoit-pt.mp4)
 
 ## Reminders you can't ignore
 
@@ -24,7 +24,7 @@ A sticky note becomes wallpaper in two days. A ball bouncing around your screen 
 
 ## And for water, meet Spike
 
-[![Spike the cactus withers, dies and comes back to life as you drink water](assets/spike.gif)](https://github.com/Vanderjohnny/dodoit/releases/download/v5.5/dodoit-en.mp4)
+[![Spike the cactus withers, dies and comes back to life as you drink water](assets/spike.gif)](https://github.com/Vanderjohnny/dodoit/releases/download/v5.6/dodoit-en.mp4)
 
 Spike lives on your desktop and only drinks when you do. How hard can it be to keep him alive?
 
